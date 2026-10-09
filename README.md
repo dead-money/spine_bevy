@@ -4,7 +4,7 @@
 [![crates.io](https://img.shields.io/crates/v/spine_bevy.svg)](https://crates.io/crates/spine_bevy)
 [![docs.rs](https://docs.rs/spine_bevy/badge.svg)](https://docs.rs/spine_bevy)
 
-A Bevy 0.19 plugin that loads, animates, and draws [Spine](https://esotericsoftware.com/) 4.3 skeletons. Each skeleton is an entity, drawn in 2D or 3D.
+A Bevy plugin that loads, animates, and draws [Spine](https://esotericsoftware.com/) 4.3 skeletons. Each skeleton is an entity, drawn in 2D or 3D. See [version compatibility](#version-compatibility) to choose a release for your Bevy version.
 
 It builds on [`spine_runtime`](https://github.com/dead-money/spine_runtime), an unofficial Rust port of the Spine runtime. This crate turns that runtime's output into Bevy meshes and materials, and has no `unsafe` code.
 
@@ -30,8 +30,8 @@ This release reads Spine 4.3 exports, binary (`.skel`) or JSON, each paired with
 
 ```toml
 [dependencies]
-bevy = "0.19"
-spine_bevy = "0.2"
+bevy = "0.20"
+spine_bevy = "0.3"
 ```
 
 It needs Rust 1.99 or newer.
@@ -136,6 +136,7 @@ Skeletons update in parallel. Each render command is one draw call, and the runt
 
 | Bevy | Spine | spine_bevy |
 |------|-------|------------|
+| 0.20 | 4.3   | 0.3        |
 | 0.19 | 4.3   | 0.2        |
 | 0.18 | 4.3   | `f2a00bb`  |
 | 0.18 | 4.2   | `8c7be8a`  |

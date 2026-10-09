@@ -7,7 +7,7 @@ use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
-use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey};
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPipeline};
 
 use crate::material::shared::{SpineBlendMode, SpineColors, SpineMaterialKey};
 
@@ -48,7 +48,7 @@ impl From<&SpineMaterial> for SpineMaterialKey {
     }
 }
 
-const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine.wgsl";
+const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine.wesl";
 
 impl Material2d for SpineMaterial {
     fn vertex_shader() -> ShaderRef {
@@ -64,6 +64,7 @@ impl Material2d for SpineMaterial {
     }
 
     fn specialize(
+        _pipeline: &Material2dPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         key: Material2dKey<Self>,
@@ -78,7 +79,7 @@ impl Material2d for SpineMaterial {
     }
 }
 
-/// Embeds `spine.wgsl`. Needs no render plugins installed yet.
+/// Embeds `spine.wesl`. Needs no render plugins installed yet.
 pub(crate) fn register_spine_shader(app: &mut App) {
-    embedded_asset!(app, "spine.wgsl");
+    embedded_asset!(app, "spine.wesl");
 }

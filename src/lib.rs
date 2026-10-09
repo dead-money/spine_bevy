@@ -1,4 +1,4 @@
-//! Bevy 0.19 plugin for [`spine_runtime`]: load, animate and draw Spine 4.3
+//! Bevy 0.20 plugin for [`spine_runtime`]: load, animate and draw Spine 4.3
 //! skeletons.
 //!
 //! Add [`SpinePlugin`], load a `.skel` or `.json` export as a

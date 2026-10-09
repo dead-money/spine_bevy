@@ -1,6 +1,6 @@
 # Performance evaluation and roadmap
 
-Measured 2026-04-23 at commit `1665ff3` (Bevy 0.18) on an RTX 4090 and i9-14900K, Linux, X11/Vulkan, windowed. Re-measure before relying on these numbers for Bevy 0.19.
+Measured 2026-04-23 at commit `1665ff3` (Bevy 0.18) on an RTX 4090 and i9-14900K, Linux, X11/Vulkan, windowed. Re-measure before relying on these numbers for later Bevy versions.
 
 ## Measurements
 

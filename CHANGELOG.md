@@ -6,6 +6,15 @@ pre-1.0, any `0.x` release may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-10-09
+
+### Changed
+
+- **Breaking:** targets Bevy 0.20. Bevy 0.19 users should stay on
+  `spine_bevy` 0.2.
+- The materials' shaders are ported to WESL, which replaces naga_oil in
+  Bevy 0.20, and are now `spine.wesl` and `spine_3d.wesl`.
+
 ## [0.2.2] - 2026-10-01
 
 ### Changed

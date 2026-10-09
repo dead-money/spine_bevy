@@ -44,7 +44,7 @@ impl From<&SpineMaterial3d> for SpineMaterialKey {
     }
 }
 
-const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine_3d.wgsl";
+const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine_3d.wesl";
 
 impl Material for SpineMaterial3d {
     fn vertex_shader() -> ShaderRef {
@@ -92,7 +92,7 @@ impl Material for SpineMaterial3d {
     }
 }
 
-/// Embeds `spine_3d.wgsl`.
+/// Embeds `spine_3d.wesl`.
 pub(crate) fn register_spine_shader_3d(app: &mut App) {
-    embedded_asset!(app, "spine_3d.wgsl");
+    embedded_asset!(app, "spine_3d.wesl");
 }

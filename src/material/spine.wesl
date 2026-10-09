@@ -1,20 +1,19 @@
-// 3D version of `spine.wgsl`: same fragment math, bevy_pbr vertex plumbing.
+import bevy_sprite_render::mesh2d::{
+    functions as mesh_functions,
+    vertex_output::VertexOutput,
+};
 
-#import bevy_pbr::{
-    mesh_functions as mesh_functions,
-    forward_io::VertexOutput,
-    view_transformations::position_world_to_clip,
-}
+// Colors are a per-material uniform rather than vertex attributes: with
+// default render options, every vertex of a RenderCommand shares them.
 
 struct SpineColors {
     light: vec4<f32>,
     dark: vec4<f32>,
 }
 
-// The 3D material group index is a shader def; `Material2d` uses group 2.
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> colors: SpineColors;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var spine_texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var spine_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> colors: SpineColors;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var spine_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var spine_sampler: sampler;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -26,11 +25,12 @@ struct Vertex {
 fn vertex(v: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let world_from_local = mesh_functions::get_world_from_local(v.instance_index);
-    out.world_position = mesh_functions::mesh_position_local_to_world(
+    out.world_position = mesh_functions::mesh2d_position_local_to_world(
         world_from_local, vec4<f32>(v.position, 1.0));
-    out.position = position_world_to_clip(out.world_position.xyz);
+    out.position = mesh_functions::mesh2d_position_world_to_clip(out.world_position);
     out.world_normal = vec3<f32>(0.0, 0.0, 1.0);
     out.uv = v.uv;
+    out.instance_index = v.instance_index;
     return out;
 }
 

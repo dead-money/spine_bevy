@@ -1,10 +1,10 @@
 [package]
 name = "spine_bevy"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Brandon Reinhart <brandon@deadmoney.gg>"]
-description = "Bevy 0.19 plugin for the unofficial spine_runtime port: load, animate, and draw Spine 4.3 skeletons."
+description = "Bevy 0.20 plugin for the unofficial spine_runtime port: load, animate, and draw Spine 4.3 skeletons."
 repository = "https://github.com/dead-money/spine_bevy"
 documentation = "https://docs.rs/spine_bevy"
 license = "MIT"
@@ -15,7 +15,7 @@ categories = ["game-development", "graphics"]
 exclude = [".github/", ".claude/", "docs/", "CLAUDE.md", "PERF_EVAL.md", "RELEASING.md", "release.toml"]
 
 [dependencies]
-bevy = "0.19"
+bevy = "0.20"
 # The sibling checkout for development; the version for the published crate.
 spine_runtime = { path = "../spine_runtime", version = "0.2.1" }
 serde = { version = "1", features = ["derive"] }
