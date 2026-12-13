@@ -34,7 +34,7 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn((
         Camera2d,
         // Spineboy's origin is at its feet.
-        Transform::from_xyz(0.0, 200.0, 0.0),
+        Transform::from_xyz(0.0, 265.0, 0.0),
     ));
 
     // The materials expect premultiplied alpha; the stock `spineboy.atlas` is straight.
@@ -47,6 +47,6 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
 
     commands.spawn((
         SpineSkeleton::new(skel_handle).with_initial_animation(0, "walk", true),
-        Transform::from_xyz(0.0, 0.0, 0.0),
+        Transform::from_scale(Vec3::splat(0.8)),
     ));
 }

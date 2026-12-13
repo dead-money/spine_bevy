@@ -19,8 +19,8 @@ use spine_bevy::{
 
 mod common;
 
-/// Maps spineboy (about 400 units tall) to about 2 scene units.
-const SKELETON_SCALE: f32 = 0.005;
+/// Maps spineboy (about 680 units tall) to about 2 scene units.
+const SKELETON_SCALE: f32 = 0.003;
 const CAMERA_RADIUS: f32 = 6.0;
 const CAMERA_HEIGHT: f32 = 3.0;
 const CAMERA_TARGET: Vec3 = Vec3::new(0.0, 1.2, 0.0);
@@ -32,9 +32,15 @@ fn main() {
     let asset_root = common::resolve_asset_root(None)
         .expect("spineboy_walk_3d: clone https://github.com/EsotericSoftware/spine-runtimes alongside this repo");
 
+    let screenshot =
+        common::ScreenshotConfig::from_env("SPINE_SCREENSHOT_3D", "SPINE_SCREENSHOT_3D_FRAMES", 90);
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: screenshot.is_some(),
+                ..default()
+            })
             .set(AssetPlugin {
                 file_path: asset_root.to_string_lossy().into_owned(),
                 ..Default::default()
@@ -42,13 +48,13 @@ fn main() {
             .set(ImagePlugin::default_nearest()),
     )
     .add_plugins(SpinePlugin)
-    .add_systems(Startup, setup)
-    .add_systems(Update, orbit_camera);
+    .add_systems(Startup, setup);
 
-    if let Some(cfg) =
-        common::ScreenshotConfig::from_env("SPINE_SCREENSHOT_3D", "SPINE_SCREENSHOT_3D_FRAMES", 90)
-    {
+    if let Some(cfg) = screenshot {
+        // Hold the initial view so a capture never catches the plane edge-on.
         common::install_screenshot_driver(&mut app, cfg);
+    } else {
+        app.add_systems(Update, orbit_camera);
     }
 
     app.run();
@@ -84,7 +90,7 @@ fn setup(
             perceptual_roughness: 0.9,
             ..default()
         })),
-        Transform::from_xyz(0.0, 0.0, 0.0),
+        Transform::IDENTITY,
     ));
 
     // The materials expect premultiplied alpha; the stock `spineboy.atlas` is straight.
