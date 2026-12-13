@@ -5067,7 +5067,7 @@ dependencies = [
 
 [[package]]
 name = "spine_runtime"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "glam 0.32.1",
  "serde_json",

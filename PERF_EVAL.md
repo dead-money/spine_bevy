@@ -35,7 +35,7 @@ All of these target the build-to-draw path, where most of the frame went at N=10
 
 5. **Shared materials.** Every render-command slot of every skeleton gets its own `SpineMaterial`, so 1000 spineboys are 1000 materials with identical texture, blend mode, and colors. Sharing one handle per distinct material could let Bevy batch the draws. This is probably the biggest GPU-side win without an architecture change. Check first whether Bevy batches `Mesh2d` draws with matching material handles; if not, this needs #9. A shared cache also needs care so despawning one skeleton doesn't free materials others use.
 6. **Shared static meshes.** Skeletons in an identical, undeformed pose produce identical meshes and could share one `Handle<Mesh>`. Rare in practice, but cheap; pairs with #5.
-7. **Skip off-screen and paused skeletons in `BuildMeshes`.** Cull against the viewport using per-skeleton bounds (`aggregate_bounds` in `examples/common/` could move into the crate).
+7. **Skip off-screen skeletons in `BuildMeshes`.** Cull against the viewport using per-skeleton bounds (`aggregate_bounds` in `examples/common/` could move into the crate).
 8. **One mesh per skeleton.** Each render command is its own `Mesh2d`. Spineboy batches to one command, but rigs like dragon emit 14. Merging them into one mesh with index ranges would help those rigs. Defer until measurements show it matters.
 
 ## Larger changes
@@ -56,6 +56,7 @@ Only if the above isn't enough.
 ## Current design
 
 - `tick_spine_skeletons` runs skeletons in parallel with `par_iter_mut`.
+- Paused skeletons skip mesh writes, and unchanged materials skip re-extraction.
 - Initialized skeletons carry `SpineInitialized`, so the init system skips them.
 - `write_mesh_from_command` rewrites mesh attributes in place instead of allocating new buffers each frame.
 - The runtime batches adjacent attachments with the same texture, blend mode, and color into one command. Spineboy draws as one command.

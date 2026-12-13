@@ -8,8 +8,6 @@ A Bevy plugin that loads, animates, and draws [Spine](https://esotericsoftware.c
 
 It builds on [`spine_runtime`](https://github.com/dead-money/spine_runtime), an unofficial Rust port of the Spine runtime. This crate turns that runtime's output into Bevy meshes and materials, and has no `unsafe` code.
 
-Built for Dead Money's own games and mostly written by AI agents under human direction.
-
 <p align="center">
   <img src="docs/celestial-circus-swing.gif" alt="celestial-circus rig playing the swing animation, captured live from the spine_browser example" width="640">
 </p>
@@ -49,7 +47,7 @@ fn main() {
 }
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn(Camera2d);
+    commands.spawn((Camera2d, Transform::from_xyz(0.0, 265.0, 0.0)));
 
     // Point the loader at the premultiplied-alpha atlas (see Atlases below).
     let skeleton: Handle<SpineSkeletonAsset> = asset_server
@@ -59,7 +57,10 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         })
         .load("spineboy/export/spineboy-pro.skel");
 
-    commands.spawn(SpineSkeleton::new(skeleton).with_initial_animation(0, "walk", true));
+    commands.spawn((
+        SpineSkeleton::new(skeleton).with_initial_animation(0, "walk", true),
+        Transform::from_scale(Vec3::splat(0.8)),
+    ));
 }
 ```
 
@@ -84,7 +85,7 @@ fn jump_on_space(keys: Res<ButtonInput<KeyCode>>, mut skeletons: Query<&mut Spin
 - `play(track, name, looping)` starts an animation, and `set_skin(name)` switches skins. Both work before the asset finishes loading; they apply once it does.
 - `with_initial_animation` and `with_initial_skin` set them at spawn.
 - `available_animations()` and `available_skins()` list what the rig has.
-- `time_scale`, `paused`, and `physics` control playback.
+- Set `paused` to keep the last drawn pose without updating meshes. Set `time_scale` to zero to freeze playback while still applying pose changes. Use `physics` to choose how physics constraints update.
 - For anything else, such as queuing animations or blending tracks, `animation_state_mut()` and `skeleton_mut()` give you the `spine_runtime` objects directly.
 
 To change something on the frame it should take effect, order your system `.before(SpineSet::Tick)`.
@@ -115,10 +116,14 @@ fn footsteps(mut events: MessageReader<SpineKeyframeEvent>, skeletons: Query<&Sp
 Add `SpineRender3d` beside the skeleton and use a `Camera3d`. The rig draws as a flat, unlit plane you can place and rotate with its `Transform`:
 
 ```rust
-commands.spawn((SpineSkeleton::new(skeleton), SpineRender3d, Transform::from_xyz(0.0, 0.0, -5.0)));
+commands.spawn((
+    SpineSkeleton::new(skeleton),
+    SpineRender3d,
+    Transform::from_xyz(0.0, 0.0, -5.0).with_scale(Vec3::splat(0.003)),
+));
 ```
 
-2D and 3D skeletons can share one app. `examples/spineboy_walk_3d.rs` shows a full scene.
+2D and 3D skeletons can share one app. Add or remove `SpineRender3d` to switch pipelines on the next unpaused frame. The plugin replaces the mesh children and keeps the animation state. `examples/spineboy_walk_3d.rs` shows a full scene.
 
 ## Atlases
 
@@ -130,7 +135,9 @@ Blending happens in linear color space. Spine's renderers blend in gamma (sRGB) 
 
 ## Performance
 
-Skeletons update in parallel. Each render command is one draw call, and the runtime merges adjacent attachments that share a texture, blend mode, and color, so spineboy draws in one. Measured under Bevy 0.18 on an i9-14900K, 50 skeletons cost about 0.25 ms of CPU per frame and 1000 about 2.75 ms; past roughly 500 on screen, render extraction and draw calls dominate the frame. `cargo run --release --example spine_stress` measures it on your machine.
+Skeletons update in parallel. The runtime batches adjacent attachments with matching textures, blend modes, and colors. Each command uses a reusable mesh and material. The plugin skips mesh updates while paused and only changes a material when its texture, tint, or blend mode changes.
+
+Run `cargo run --release --example spine_stress -- --csv stress.csv` to measure frame rate, animation time, and mesh build time on your machine.
 
 ## Version compatibility
 
