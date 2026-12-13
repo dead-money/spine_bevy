@@ -30,7 +30,7 @@ pub(crate) fn derive_atlas_path(
     override_path: Option<&str>,
 ) -> Result<AssetPath<'static>, AtlasDeriveError> {
     if let Some(p) = override_path {
-        return Ok(AssetPath::parse(p).clone_owned());
+        return Ok(AssetPath::try_parse(p)?.clone_owned());
     }
 
     let stem = skel_path
@@ -54,4 +54,18 @@ pub(crate) enum AtlasDeriveError {
     BadStem(String),
     #[error("asset path parse error: {0}")]
     Parse(#[from] ParseAssetPathError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_override_returns_a_path_error() {
+        let path = AssetPath::parse("rig.skel");
+        assert!(matches!(
+            derive_atlas_path(&path, Some("rig.atlas#")),
+            Err(AtlasDeriveError::Parse(ParseAssetPathError::MissingLabel))
+        ));
+    }
 }

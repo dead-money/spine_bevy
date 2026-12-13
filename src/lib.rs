@@ -1,4 +1,4 @@
-//! Bevy 0.19 plugin for [`spine_runtime`]: load, animate and draw Spine 4.3
+//! Bevy 0.20 plugin for [`spine_runtime`]: load, animate and draw Spine 4.3
 //! skeletons.
 //!
 //! Add [`SpinePlugin`], load a `.skel` or `.json` export as a
@@ -13,14 +13,17 @@
 //! use spine_bevy::{SpinePlugin, SpineSkeleton, SpineSkeletonAsset, SpineSkeletonLoaderSettings};
 //!
 //! fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-//!     commands.spawn(Camera2d);
+//!     commands.spawn((Camera2d, Transform::from_xyz(0.0, 265.0, 0.0)));
 //!     let skel: Handle<SpineSkeletonAsset> = asset_server
 //!         .load_builder()
 //!         .with_settings(|s: &mut SpineSkeletonLoaderSettings| {
 //!             s.atlas_path = Some("spineboy/export/spineboy-pma.atlas".into());
 //!         })
 //!         .load("spineboy/export/spineboy-pro.skel");
-//!     commands.spawn(SpineSkeleton::new(skel).with_initial_animation(0, "walk", true));
+//!     commands.spawn((
+//!         SpineSkeleton::new(skel).with_initial_animation(0, "walk", true),
+//!         Transform::from_scale(Vec3::splat(0.8)),
+//!     ));
 //! }
 //!
 //! App::new()
@@ -131,7 +134,6 @@ pub struct SpinePlugin;
 impl Plugin for SpinePlugin {
     fn build(&self, app: &mut App) {
         material::spine_material::register_spine_shader(app);
-        material::spine_material_3d::register_spine_shader_3d(app);
 
         app.init_asset::<SpineAtlasAsset>()
             .init_asset::<SpineSkeletonAsset>()

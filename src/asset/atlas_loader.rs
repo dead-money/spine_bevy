@@ -34,6 +34,8 @@ pub enum SpineAtlasLoaderError {
     Utf8(#[from] std::str::Utf8Error),
     #[error("atlas parse error: {0}")]
     Parse(#[from] AtlasError),
+    #[error("invalid atlas page path: {0}")]
+    PagePath(#[from] bevy::asset::ParseAssetPathError),
 }
 
 impl AssetLoader for SpineAtlasLoader {
@@ -55,9 +57,7 @@ impl AssetLoader for SpineAtlasLoader {
         let mut pages = Vec::with_capacity(atlas.pages.len());
         let base_path = load_context.path().clone();
         for page in &atlas.pages {
-            let png_path = base_path
-                .resolve_embed_str(&page.name)
-                .unwrap_or_else(|_| base_path.clone());
+            let png_path = base_path.resolve_embed_str(&page.name)?;
             let handle: Handle<Image> = load_context.load(png_path);
             pages.push(handle);
         }

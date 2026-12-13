@@ -1,7 +1,7 @@
 //! 3D (`Material`) version of the Spine material. Unlit: Spine colors are
 //! authored tints, not surfaces to light.
 
-use bevy::asset::embedded_asset;
+use super::spine_material::SHADER_ASSET_PATH;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
@@ -15,7 +15,7 @@ use crate::material::shared::{SpineBlendMode, SpineColors, SpineMaterialKey};
 /// 3D material for one render command of a
 /// [`SpineRender3d`](crate::SpineRender3d) skeleton. Same fields and bindings
 /// as [`SpineMaterial`](crate::SpineMaterial).
-#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug, PartialEq)]
 #[bind_group_data(SpineMaterialKey)]
 pub struct SpineMaterial3d {
     #[uniform(0)]
@@ -44,13 +44,7 @@ impl From<&SpineMaterial3d> for SpineMaterialKey {
     }
 }
 
-const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine_3d.wgsl";
-
 impl Material for SpineMaterial3d {
-    fn vertex_shader() -> ShaderRef {
-        SHADER_ASSET_PATH.into()
-    }
-
     fn fragment_shader() -> ShaderRef {
         SHADER_ASSET_PATH.into()
     }
@@ -90,9 +84,4 @@ impl Material for SpineMaterial3d {
         descriptor.primitive.cull_mode = None;
         Ok(())
     }
-}
-
-/// Embeds `spine_3d.wgsl`.
-pub(crate) fn register_spine_shader_3d(app: &mut App) {
-    embedded_asset!(app, "spine_3d.wgsl");
 }

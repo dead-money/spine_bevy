@@ -7,14 +7,14 @@ use bevy::render::render_resource::{
     AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
-use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey};
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPipeline};
 
 use crate::material::shared::{SpineBlendMode, SpineColors, SpineMaterialKey};
 
 /// 2D material for one render command of a
 /// [`SpineRender2d`](crate::SpineRender2d) skeleton. Expects a
 /// premultiplied-alpha atlas page.
-#[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[derive(Asset, AsBindGroup, TypePath, Clone, Debug, PartialEq)]
 #[bind_group_data(SpineMaterialKey)]
 pub struct SpineMaterial {
     /// The command's colors. Uniform per command because the runtime's
@@ -48,13 +48,9 @@ impl From<&SpineMaterial> for SpineMaterialKey {
     }
 }
 
-const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine.wgsl";
+pub(super) const SHADER_ASSET_PATH: &str = "embedded://spine_bevy/material/spine.wesl";
 
 impl Material2d for SpineMaterial {
-    fn vertex_shader() -> ShaderRef {
-        SHADER_ASSET_PATH.into()
-    }
-
     fn fragment_shader() -> ShaderRef {
         SHADER_ASSET_PATH.into()
     }
@@ -64,6 +60,7 @@ impl Material2d for SpineMaterial {
     }
 
     fn specialize(
+        _pipeline: &Material2dPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         key: Material2dKey<Self>,
@@ -78,7 +75,7 @@ impl Material2d for SpineMaterial {
     }
 }
 
-/// Embeds `spine.wgsl`. Needs no render plugins installed yet.
+/// Embeds `spine.wesl`. Needs no render plugins installed yet.
 pub(crate) fn register_spine_shader(app: &mut App) {
-    embedded_asset!(app, "spine.wgsl");
+    embedded_asset!(app, "spine.wesl");
 }

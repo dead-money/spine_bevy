@@ -25,6 +25,10 @@ fn main() {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
             .set(AssetPlugin {
                 file_path: asset_root.to_string_lossy().into_owned(),
                 ..Default::default()
@@ -45,7 +49,7 @@ fn main() {
 }
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.spawn((Camera2d, Transform::from_xyz(0.0, 200.0, 0.0)));
+    commands.spawn((Camera2d, Transform::from_xyz(0.0, 265.0, 0.0)));
 
     let skel_handle: Handle<SpineSkeletonAsset> = asset_server
         .load_builder()
@@ -56,6 +60,6 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
 
     commands.spawn((
         SpineSkeleton::new(skel_handle).with_initial_animation(0, "walk", true),
-        Transform::from_xyz(0.0, 0.0, 0.0),
+        Transform::from_scale(Vec3::splat(0.8)),
     ));
 }

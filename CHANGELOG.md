@@ -6,6 +6,23 @@ pre-1.0, any `0.x` release may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+### Changed
+
+- **Breaking** This release targets Bevy 0.20 and requires `spine_runtime`
+  0.2.4. Bevy 0.19 users should stay on `spine_bevy` 0.2.
+- Both materials use Bevy's built-in vertex shaders and one WESL fragment
+  shader for premultiplied alpha and two-color tinting.
+- Paused skeletons skip mesh writes. Unchanged materials avoid extraction,
+  and event forwarding reuses its buffer.
+
+### Fixed
+
+- Mesh children inherit their parent's visibility from the first frame.
+- Adding or removing `SpineRender3d` switches pipelines safely at runtime.
+- Malformed atlas overrides and page paths return loader errors.
+
 ## [0.2.2] - 2026-10-01
 
 ### Changed

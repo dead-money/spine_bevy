@@ -16,8 +16,9 @@ use crate::material::{SpineMaterial, SpineMaterial3d};
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct SpineRender2d;
 
-/// Render-mode marker: draw through the 3D `Material` pipeline. Insert at
-/// spawn alongside [`SpineSkeleton`]; don't combine with [`SpineRender2d`].
+/// Draw through the 3D `Material` pipeline. Takes precedence over [`SpineRender2d`].
+/// Adding or removing this marker replaces the mesh children on the next
+/// unpaused frame and preserves the skeleton's playback state.
 ///
 /// The rig lies in the entity's local XY plane; orient it with the entity's
 /// `Transform`. Draw order comes from a small local-Z step per render
@@ -66,7 +67,7 @@ pub struct SpineSkeletonState {
     /// One mesh per render-command index, grown to the largest command
     /// count seen. Index-parallel with `children` and the material vec in use.
     pub meshes: Vec<Handle<Mesh>>,
-    /// Materials for [`SpineRender2d`] skeletons; empty otherwise.
+    /// Materials for the 2D pipeline; empty when drawing in 3D.
     pub materials: Vec<Handle<SpineMaterial>>,
     /// Materials for [`SpineRender3d`] skeletons; empty otherwise.
     pub materials_3d: Vec<Handle<SpineMaterial3d>>,

@@ -51,8 +51,6 @@ pub fn initialize_spine_skeletons(
 
         let data = Arc::clone(&asset.data);
         let mut skeleton = Skeleton::new(Arc::clone(&data));
-        skeleton.update_cache();
-        skeleton.setup_pose();
         skeleton.update_world_transform(Physics::None);
 
         let state_data = Arc::new(AnimationStateData::new(Arc::clone(&data)));
@@ -164,6 +162,7 @@ pub struct SpineKeyframeEvent {
 /// [`SpineStateEvent`] and [`SpineKeyframeEvent`] messages.
 pub fn drain_spine_events(
     mut query: Query<(Entity, &mut SpineSkeleton)>,
+    mut pending: Local<Vec<StateEvent>>,
     mut state_writer: MessageWriter<SpineStateEvent>,
     mut keyframe_writer: MessageWriter<SpineKeyframeEvent>,
 ) {
@@ -171,11 +170,9 @@ pub fn drain_spine_events(
         let Some(state) = sk.state.as_mut() else {
             continue;
         };
-        for event in state.animation_state.drain_events() {
-            state_writer.write(SpineStateEvent {
-                entity,
-                event: event.clone(),
-            });
+        state.animation_state.drain_events_into(&mut pending);
+        for event in pending.drain(..) {
+            state_writer.write(SpineStateEvent { entity, event });
         }
         for event in state.events.drain(..) {
             keyframe_writer.write(SpineKeyframeEvent { entity, event });
