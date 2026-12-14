@@ -21,8 +21,8 @@ use bevy::{
         sync_world::{MainEntity, MainEntityHashMap},
     },
     sprite_render::{
-        MATERIAL_2D_BIND_GROUP_INDEX, SetMaterial2dBindGroup, SetMesh2dBindGroup,
-        SetMesh2dViewBindGroup,
+        MATERIAL_2D_BIND_GROUP_INDEX, RenderMesh2dInstances, SetMaterial2dBindGroup,
+        SetMesh2dBindGroup, SetMesh2dViewBindGroup,
     },
 };
 
@@ -36,7 +36,7 @@ pub struct SpineDirect2d;
 
 /// Index in the parent's rendered commands. Marked changed on each new pose.
 #[derive(Component)]
-pub struct CommandIndex(pub(crate) usize);
+pub(crate) struct CommandIndex(pub(crate) usize);
 
 pub(crate) fn bounds(command: &spine_runtime::render::RenderCommand) -> Aabb {
     let (left, right, bottom, top) = command.position_bounds().expect("nonempty render command");
@@ -85,12 +85,14 @@ fn extract(
     // Transforms and materials are still Bevy's. A paused scene can move
     // without invalidating either geometry buffer.
     let visible = || children.iter().filter(|(_, _, _, vis)| vis.get());
+    let mut count = 0;
     if visible().all(|(id, index, _, _)| {
+        count += 1;
         geometry
             .ranges
             .get(&MainEntity::from(id))
             .is_some_and(|(tick, _)| *tick == index.last_changed())
-    }) && visible().count() == geometry.ranges.len()
+    }) && count == geometry.ranges.len()
     {
         return;
     }
@@ -132,6 +134,7 @@ fn prepare(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     functions: Res<DrawFunctions<Transparent2d>>,
+    instances: Res<RenderMesh2dInstances>,
     mut phases: ResMut<ViewSortedRenderPhases<Transparent2d>>,
 ) {
     if geometry.ranges.is_empty() {
@@ -143,12 +146,16 @@ fn prepare(
         geometry.indices.write_buffer(&device, &queue);
     }
     // Material2d queues retained entries keyed by the main-world entity.
-    // Only replace the draw command, leaving sort keys and pipelines intact.
+    // Transform changes alone don't requeue a retained item in Bevy 0.20.
+    // Refresh its sort key too. SpineMaterial has no depth bias.
     let draw = functions.read().id::<DirectDraw>();
     for phase in phases.values_mut() {
         for &id in geometry.ranges.keys() {
-            if let Some(item) = phase.items.get_mut(&(Entity::PLACEHOLDER, id)) {
+            if let Some(item) = phase.items.get_mut(&(Entity::PLACEHOLDER, id))
+                && let Some(instance) = instances.get(&id)
+            {
                 item.draw_function = draw;
+                item.sort_key.0 = instance.transforms.world_from_local.translation.z;
             }
         }
     }

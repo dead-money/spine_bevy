@@ -5,6 +5,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{primitives::Aabb, visibility::NoAutoAabb};
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::{Indices, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
@@ -13,19 +14,24 @@ use bevy::sprite_render::MeshMaterial2d;
 
 use spine_runtime::render::RenderCommand;
 
-use crate::asset::SpineAtlasAsset;
+use crate::asset::{SpineAtlasAsset, SpineSkeletonAsset};
 use crate::components::{SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState};
 use crate::direct::{self, CommandIndex, SpineDirect2d};
 use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d};
 
-type ChildrenQuery<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static mut Visibility,
-        Option<(&'static mut Aabb, &'static mut CommandIndex)>,
-    ),
->;
+/// Resources and child entities shared by the 2D and 3D mesh builders.
+#[derive(SystemParam)]
+pub struct MeshBuilder<'w, 's, M: Asset> {
+    commands: Commands<'w, 's>,
+    atlases: Res<'w, Assets<SpineAtlasAsset>>,
+    skeleton_assets: Res<'w, Assets<SpineSkeletonAsset>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<M>>,
+    child_vis: Query<'w, 's, &'static mut Visibility>,
+    direct: Query<'w, 's, (), (With<SpineDirect2d>, Without<SpineRender3d>)>,
+    streamed: Query<'w, 's, (&'static mut Aabb, &'static mut CommandIndex)>,
+    layout: Local<'s, Option<Handle<Mesh>>>,
+}
 
 /// Local Z step per render command, so the transparent phases (sorted by z in
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
@@ -35,54 +41,22 @@ const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 /// `Mesh2d` + [`SpineMaterial`] per command. Children are spawned only when
 /// the command count grows; extras are hidden. Skips paused skeletons and
 /// those whose asset or atlas isn't loaded.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub fn build_spine_meshes(
-    commands: Commands,
-    query: Query<
-        (Entity, &mut SpineSkeleton, Has<SpineDirect2d>),
-        (With<SpineRender2d>, Without<SpineRender3d>),
-    >,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    meshes: ResMut<Assets<Mesh>>,
-    materials: ResMut<Assets<SpineMaterial>>,
-    children: ChildrenQuery,
-    mut layout: Local<Option<Handle<Mesh>>>,
+    query: Query<(Entity, &mut SpineSkeleton), (With<SpineRender2d>, Without<SpineRender3d>)>,
+    builder: MeshBuilder<SpineMaterial>,
 ) {
-    build_meshes(
-        commands,
-        query,
-        atlases,
-        skeleton_assets,
-        meshes,
-        materials,
-        children,
-        Some(&mut layout),
-    );
+    build_meshes(query, builder);
 }
 
 /// [`build_spine_meshes`] for [`SpineRender3d`] skeletons: children carry
 /// `Mesh3d` + [`SpineMaterial3d`]. Vertices are `(x, y, 0)` in the entity's
 /// local space.
 pub fn build_spine_meshes_3d(
-    commands: Commands,
-    query: Query<(Entity, &mut SpineSkeleton, Has<SpineDirect2d>), With<SpineRender3d>>,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    meshes: ResMut<Assets<Mesh>>,
-    materials: ResMut<Assets<SpineMaterial3d>>,
-    children: ChildrenQuery,
+    query: Query<(Entity, &mut SpineSkeleton), With<SpineRender3d>>,
+    builder: MeshBuilder<SpineMaterial3d>,
 ) {
-    build_meshes(
-        commands,
-        query,
-        atlases,
-        skeleton_assets,
-        meshes,
-        materials,
-        children,
-        None,
-    );
+    build_meshes(query, builder);
 }
 
 // Only the material storage and child components depend on the camera type.
@@ -128,21 +102,22 @@ impl DrawMaterial for SpineMaterial3d {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_meshes<M: DrawMaterial>(
-    mut commands: Commands,
-    mut query: Query<
-        (Entity, &mut SpineSkeleton, Has<SpineDirect2d>),
-        impl bevy::ecs::query::QueryFilter,
-    >,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<M>>,
-    mut children: ChildrenQuery,
-    mut direct_layout: Option<&mut Option<Handle<Mesh>>>,
+    mut query: Query<(Entity, &mut SpineSkeleton), impl bevy::ecs::query::QueryFilter>,
+    builder: MeshBuilder<M>,
 ) {
-    for (parent, mut sk, wants_direct) in &mut query {
+    let MeshBuilder {
+        mut commands,
+        atlases,
+        skeleton_assets,
+        mut meshes,
+        mut materials,
+        mut child_vis,
+        direct,
+        mut streamed,
+        mut layout,
+    } = builder;
+    for (parent, mut sk) in &mut query {
         if sk.paused {
             continue;
         }
@@ -156,15 +131,13 @@ fn build_meshes<M: DrawMaterial>(
             continue;
         };
 
+        let direct = direct.contains(parent);
         // Switching pipelines invalidates the old children's mesh components.
-        let direct = wants_direct && direct_layout.is_some();
-        let was_direct = direct_layout
-            .as_deref()
-            .and_then(Option::as_ref)
-            .is_some_and(|layout| state.meshes.first() == Some(layout));
-        if M::handles(state).len() != state.children.len()
-            || (!state.children.is_empty() && was_direct != direct)
-        {
+        let mode_changed = state
+            .children
+            .first()
+            .is_some_and(|&child| streamed.contains(child) != direct);
+        if M::handles(state).len() != state.children.len() || mode_changed {
             for child in state.children.drain(..) {
                 commands.entity(child).try_despawn();
             }
@@ -183,16 +156,15 @@ fn build_meshes<M: DrawMaterial>(
                 .unwrap_or_default();
             let material = M::new(texture, colors_from_command(cmd), cmd.blend_mode.into());
             if i == state.children.len() {
-                let mesh =
-                    if let Some(layout) = direct_layout.as_deref_mut().filter(|_| wants_direct) {
-                        layout
-                            .get_or_insert_with(|| meshes.add(layout_mesh()))
-                            .clone()
-                    } else {
-                        let mut mesh = empty_mesh();
-                        write_mesh_from_command(&mut mesh, cmd);
-                        meshes.add(mesh)
-                    };
+                let mesh = if direct {
+                    layout
+                        .get_or_insert_with(|| meshes.add(layout_mesh()))
+                        .clone()
+                } else {
+                    let mut mesh = empty_mesh();
+                    write_mesh_from_command(&mut mesh, cmd);
+                    meshes.add(mesh)
+                };
                 let material = materials.add(material);
                 let mut child = commands.spawn((
                     M::child(mesh.clone(), material.clone()),
@@ -208,21 +180,23 @@ fn build_meshes<M: DrawMaterial>(
                         NoAutomaticBatching,
                     ));
                 }
-                let child = child.id();
                 state.meshes.push(mesh);
                 M::handles(state).push(material);
-                state.children.push(child);
+                state.children.push(child.id());
                 continue;
             }
 
-            if let Ok((mut vis, draw)) = children.get_mut(state.children[i]) {
+            let child = state.children[i];
+            if let Ok(mut vis) = child_vis.get_mut(child) {
                 vis.set_if_neq(Visibility::Inherited);
-                if let Some((mut bounds, mut index)) = draw {
+            }
+            if direct {
+                if let Ok((mut bounds, mut index)) = streamed.get_mut(child) {
                     *bounds = direct::bounds(cmd);
                     index.set_changed();
-                } else if !direct && let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
-                    write_mesh_from_command(mesh.into_inner(), cmd);
                 }
+            } else if let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
+                write_mesh_from_command(mesh.into_inner(), cmd);
             }
             // Bevy emits Modified on mutable dereference, forcing re-extraction.
             if let Some(mut current) = materials.get_mut(&M::handles(state)[i])
@@ -233,7 +207,7 @@ fn build_meshes<M: DrawMaterial>(
         }
 
         for &child in &state.children[count..] {
-            if let Ok((mut vis, _)) = children.get_mut(child) {
+            if let Ok(mut vis) = child_vis.get_mut(child) {
                 vis.set_if_neq(Visibility::Hidden);
             }
         }

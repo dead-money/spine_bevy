@@ -73,22 +73,19 @@ fn parse_cli() -> Cli {
     let mut cli = Cli::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let (key, value) = if let Some((k, v)) = a.split_once('=') {
-            (k.to_string(), Some(v.to_string()))
-        } else if a == "--direct" {
-            (a, None)
-        } else {
-            (a, args.next())
-        };
-        match key.as_str() {
+        let (key, inline) = a
+            .split_once('=')
+            .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+        let mut value = || inline.map(str::to_owned).or_else(|| args.next());
+        match key {
             "--direct" => cli.direct = true,
-            "--assets" => cli.assets = value.map(PathBuf::from),
-            "--rig" => cli.rig = value,
-            "--anim" => cli.anim = value,
-            "--count" => cli.count = value.and_then(|v| v.parse().ok()),
-            "--csv" => cli.csv = value.map(PathBuf::from),
-            "--width" => cli.width = value.and_then(|v| v.parse().ok()),
-            "--height" => cli.height = value.and_then(|v| v.parse().ok()),
+            "--assets" => cli.assets = value().map(PathBuf::from),
+            "--rig" => cli.rig = value(),
+            "--anim" => cli.anim = value(),
+            "--count" => cli.count = value().and_then(|v| v.parse().ok()),
+            "--csv" => cli.csv = value().map(PathBuf::from),
+            "--width" => cli.width = value().and_then(|v| v.parse().ok()),
+            "--height" => cli.height = value().and_then(|v| v.parse().ok()),
             _ => {}
         }
     }
@@ -434,17 +431,15 @@ fn spawn_one(
     // Desynchronize instances so they don't all show the same pose.
     let offset = jitter(state.spawn_counter) * 5.0;
     state.spawn_counter += 1;
-    let entity = commands
-        .spawn((
-            sk,
-            Transform::from_translation(pos.extend(0.0)),
-            NeedsTimeOffset(offset),
-        ))
-        .id();
+    let mut entity = commands.spawn((
+        sk,
+        Transform::from_translation(pos.extend(0.0)),
+        NeedsTimeOffset(offset),
+    ));
     if cfg.direct {
-        commands.entity(entity).insert(spine_bevy::SpineDirect2d);
+        entity.insert(spine_bevy::SpineDirect2d);
     }
-    state.spawned.push(entity);
+    state.spawned.push(entity.id());
 }
 
 /// Once a skeleton has loaded, advances its animation by its
