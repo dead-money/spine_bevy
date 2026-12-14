@@ -1,8 +1,8 @@
 //! Exercise both render paths with a real, single-quad skeleton and no GPU.
 use bevy::{asset::AssetPlugin, mesh::MeshPlugin, prelude::*};
 use spine_bevy::{
-    SpineAtlasAsset, SpineMaterial, SpineMaterial3d, SpinePlugin, SpineRender3d, SpineSkeleton,
-    SpineSkeletonAsset, SpineSkeletonState, SpineStateEvent,
+    SpineAtlasAsset, SpineDirect2d, SpineMaterial, SpineMaterial3d, SpinePlugin, SpineRender3d,
+    SpineSkeleton, SpineSkeletonAsset, SpineSkeletonState, SpineStateEvent,
 };
 use spine_runtime::{
     atlas::Atlas,
@@ -101,6 +101,59 @@ fn children_inherit_visibility_from_the_first_frame_and_survive_reuse() {
         assert_eq!(state(&app, entity).children, [child]);
         assert_eq!(app.world().get::<Visibility>(child), Some(&expected));
     }
+}
+
+#[test]
+fn streamed_rigs_share_the_layout_but_keep_independent_bounds() {
+    use bevy::camera::primitives::Aabb;
+
+    let (mut app, first) = rig();
+    let asset = app
+        .world()
+        .get::<SpineSkeleton>(first)
+        .unwrap()
+        .asset
+        .clone();
+    app.world_mut().entity_mut(first).insert(SpineDirect2d);
+    let second = app
+        .world_mut()
+        .spawn((SpineSkeleton::new(asset), SpineDirect2d))
+        .id();
+    app.update();
+    let child = state(&app, first).children[0];
+    let other = state(&app, second).children[0];
+    assert_eq!(state(&app, first).meshes, state(&app, second).meshes);
+    app.world_mut()
+        .get_mut::<SpineSkeleton>(first)
+        .unwrap()
+        .skeleton_mut()
+        .unwrap()
+        .x = 16.;
+    app.update();
+    assert_eq!(modifications::<Mesh>(&mut app), 0);
+    assert_eq!(state(&app, first).children, [child]);
+    assert_eq!(app.world().get::<Aabb>(child).unwrap().center.x, 16.);
+    assert_eq!(app.world().get::<Aabb>(other).unwrap().center.x, 0.);
+
+    app.world_mut().entity_mut(first).remove::<SpineDirect2d>();
+    app.world_mut().entity_mut(second).insert(SpineRender3d);
+    app.update();
+    assert!(app.world().get_entity(child).is_err());
+    assert!(app.world().get_entity(other).is_err());
+    let mesh = &state(&app, first).meshes[0];
+    assert_eq!(
+        app.world()
+            .resource::<Assets<Mesh>>()
+            .get(mesh)
+            .unwrap()
+            .count_vertices(),
+        4
+    );
+    assert!(
+        app.world()
+            .get::<Mesh3d>(state(&app, second).children[0])
+            .is_some()
+    );
 }
 
 #[test]

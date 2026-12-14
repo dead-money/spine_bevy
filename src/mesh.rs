@@ -1,19 +1,37 @@
 //! Turns each skeleton's render commands into child mesh entities.
 //!
-//! Each render command gets one child entity with its own mesh and material,
-//! reused across frames.
+//! Each render command gets a reusable child and material. Direct 2D
+//! children share a layout mesh; other children own their mesh.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::{primitives::Aabb, visibility::NoAutoAabb};
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::{Indices, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
+use bevy::render::batching::NoAutomaticBatching;
 use bevy::sprite_render::MeshMaterial2d;
 
 use spine_runtime::render::RenderCommand;
 
-use crate::asset::SpineAtlasAsset;
+use crate::asset::{SpineAtlasAsset, SpineSkeletonAsset};
 use crate::components::{SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState};
+use crate::direct::{self, CommandIndex, SpineDirect2d};
 use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d};
+
+/// Resources and child entities shared by the 2D and 3D mesh builders.
+#[derive(SystemParam)]
+pub struct MeshBuilder<'w, 's, M: Asset> {
+    commands: Commands<'w, 's>,
+    atlases: Res<'w, Assets<SpineAtlasAsset>>,
+    skeleton_assets: Res<'w, Assets<SpineSkeletonAsset>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<M>>,
+    child_vis: Query<'w, 's, &'static mut Visibility>,
+    direct: Query<'w, 's, (), (With<SpineDirect2d>, Without<SpineRender3d>)>,
+    streamed: Query<'w, 's, (&'static mut Aabb, &'static mut CommandIndex)>,
+    layout: Local<'s, Option<Handle<Mesh>>>,
+}
 
 /// Local Z step per render command, so the transparent phases (sorted by z in
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
@@ -25,46 +43,20 @@ const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 /// those whose asset or atlas isn't loaded.
 #[allow(clippy::type_complexity)]
 pub fn build_spine_meshes(
-    commands: Commands,
     query: Query<(Entity, &mut SpineSkeleton), (With<SpineRender2d>, Without<SpineRender3d>)>,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    meshes: ResMut<Assets<Mesh>>,
-    materials: ResMut<Assets<SpineMaterial>>,
-    child_vis: Query<&mut Visibility>,
+    builder: MeshBuilder<SpineMaterial>,
 ) {
-    build_meshes(
-        commands,
-        query,
-        atlases,
-        skeleton_assets,
-        meshes,
-        materials,
-        child_vis,
-    );
+    build_meshes(query, builder);
 }
 
 /// [`build_spine_meshes`] for [`SpineRender3d`] skeletons: children carry
 /// `Mesh3d` + [`SpineMaterial3d`]. Vertices are `(x, y, 0)` in the entity's
 /// local space.
 pub fn build_spine_meshes_3d(
-    commands: Commands,
     query: Query<(Entity, &mut SpineSkeleton), With<SpineRender3d>>,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    meshes: ResMut<Assets<Mesh>>,
-    materials: ResMut<Assets<SpineMaterial3d>>,
-    child_vis: Query<&mut Visibility>,
+    builder: MeshBuilder<SpineMaterial3d>,
 ) {
-    build_meshes(
-        commands,
-        query,
-        atlases,
-        skeleton_assets,
-        meshes,
-        materials,
-        child_vis,
-    );
+    build_meshes(query, builder);
 }
 
 // Only the material storage and child components depend on the camera type.
@@ -111,14 +103,20 @@ impl DrawMaterial for SpineMaterial3d {
 }
 
 fn build_meshes<M: DrawMaterial>(
-    mut commands: Commands,
     mut query: Query<(Entity, &mut SpineSkeleton), impl bevy::ecs::query::QueryFilter>,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<M>>,
-    mut child_vis: Query<&mut Visibility>,
+    builder: MeshBuilder<M>,
 ) {
+    let MeshBuilder {
+        mut commands,
+        atlases,
+        skeleton_assets,
+        mut meshes,
+        mut materials,
+        mut child_vis,
+        direct,
+        mut streamed,
+        mut layout,
+    } = builder;
     for (parent, mut sk) in &mut query {
         if sk.paused {
             continue;
@@ -133,8 +131,13 @@ fn build_meshes<M: DrawMaterial>(
             continue;
         };
 
+        let direct = direct.contains(parent);
         // Switching pipelines invalidates the old children's mesh components.
-        if M::handles(state).len() != state.children.len() {
+        let mode_changed = state
+            .children
+            .first()
+            .is_some_and(|&child| streamed.contains(child) != direct);
+        if M::handles(state).len() != state.children.len() || mode_changed {
             for child in state.children.drain(..) {
                 commands.entity(child).try_despawn();
             }
@@ -153,25 +156,46 @@ fn build_meshes<M: DrawMaterial>(
                 .unwrap_or_default();
             let material = M::new(texture, colors_from_command(cmd), cmd.blend_mode.into());
             if i == state.children.len() {
-                let mut mesh = empty_mesh();
-                write_mesh_from_command(&mut mesh, cmd);
-                let mesh = meshes.add(mesh);
+                let mesh = if direct {
+                    layout
+                        .get_or_insert_with(|| meshes.add(layout_mesh()))
+                        .clone()
+                } else {
+                    let mut mesh = empty_mesh();
+                    write_mesh_from_command(&mut mesh, cmd);
+                    meshes.add(mesh)
+                };
                 let material = materials.add(material);
-                let child = commands
-                    .spawn((
-                        M::child(mesh.clone(), material.clone()),
-                        Transform::from_xyz(0.0, 0.0, i as f32 * Z_OFFSET_PER_COMMAND),
-                        Visibility::Inherited,
-                        ChildOf(parent),
-                    ))
-                    .id();
+                let mut child = commands.spawn((
+                    M::child(mesh.clone(), material.clone()),
+                    Transform::from_xyz(0.0, 0.0, i as f32 * Z_OFFSET_PER_COMMAND),
+                    Visibility::Inherited,
+                    ChildOf(parent),
+                ));
+                if direct {
+                    child.insert((
+                        CommandIndex(i),
+                        direct::bounds(cmd),
+                        NoAutoAabb,
+                        NoAutomaticBatching,
+                    ));
+                }
                 state.meshes.push(mesh);
                 M::handles(state).push(material);
-                state.children.push(child);
+                state.children.push(child.id());
                 continue;
             }
 
-            if let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
+            let child = state.children[i];
+            if let Ok(mut vis) = child_vis.get_mut(child) {
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            if direct {
+                if let Ok((mut bounds, mut index)) = streamed.get_mut(child) {
+                    *bounds = direct::bounds(cmd);
+                    index.set_changed();
+                }
+            } else if let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
                 write_mesh_from_command(mesh.into_inner(), cmd);
             }
             // Bevy emits Modified on mutable dereference, forcing re-extraction.
@@ -179,9 +203,6 @@ fn build_meshes<M: DrawMaterial>(
                 && *current != material
             {
                 *current = material;
-            }
-            if let Ok(mut vis) = child_vis.get_mut(state.children[i]) {
-                vis.set_if_neq(Visibility::Inherited);
             }
         }
 
@@ -191,6 +212,15 @@ fn build_meshes<M: DrawMaterial>(
             }
         }
     }
+}
+
+// Material2d needs an indexed mesh for pipeline specialization. The actual
+// geometry and bounds come from the command, never this degenerate triangle.
+fn layout_mesh() -> Mesh {
+    empty_mesh()
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.; 3]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2]])
+        .with_inserted_indices(Indices::U16(vec![0; 3]))
 }
 
 fn empty_mesh() -> Mesh {

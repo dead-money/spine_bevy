@@ -107,6 +107,7 @@ use bevy::sprite_render::Material2dPlugin;
 
 pub mod asset;
 pub mod components;
+mod direct;
 pub mod material;
 pub mod mesh;
 pub mod systems;
@@ -119,6 +120,7 @@ pub use asset::{
 pub use components::{
     PendingAnimation, SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState,
 };
+pub use direct::SpineDirect2d;
 pub use material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d, SpineMaterialKey};
 pub use mesh::{build_spine_meshes, build_spine_meshes_3d};
 pub use systems::{
@@ -134,6 +136,7 @@ pub struct SpinePlugin;
 impl Plugin for SpinePlugin {
     fn build(&self, app: &mut App) {
         material::spine_material::register_spine_shader(app);
+        direct::register(app);
 
         app.init_asset::<SpineAtlasAsset>()
             .init_asset::<SpineSkeletonAsset>()

@@ -66,6 +66,8 @@ pub struct SpineSkeletonState {
     pub events: Vec<Event>,
     /// One mesh per render-command index, grown to the largest command
     /// count seen. Index-parallel with `children` and the material vec in use.
+    /// With [`crate::SpineDirect2d`] these all reference the same layout
+    /// mesh. Read the actual geometry from `renderer.commands()`.
     pub meshes: Vec<Handle<Mesh>>,
     /// Materials for the 2D pipeline; empty when drawing in 3D.
     pub materials: Vec<Handle<SpineMaterial>>,

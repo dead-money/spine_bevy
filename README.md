@@ -137,7 +137,11 @@ Blending happens in linear color space. Spine's renderers blend in gamma (sRGB) 
 
 Skeletons update in parallel. The runtime batches adjacent attachments with matching textures, blend modes, and colors. Each command uses a reusable mesh and material. The plugin skips mesh updates while paused and only changes a material when its texture, tint, or blend mode changes.
 
-Run `cargo run --release --example spine_stress -- --csv stress.csv` to measure frame rate, animation time, and mesh build time on your machine.
+For many animated 2D skeletons, add `SpineDirect2d` alongside `SpineSkeleton`. The plugin streams visible commands through a shared vertex buffer and index buffer. It still uses Bevy's `Material2d` pipeline, including the same shader, blend modes and draw order. A change to any visible command repacks the visible set. If all visible rigs are paused, moving their transforms doesn't require another geometry upload.
+
+Direct children share a layout mesh. Read the posed vertices from `state.renderer.commands()` or keep the default path if you need real `Mesh` assets for picking or editing. Adding or removing `SpineDirect2d` replaces the children on the next unpaused update. `SpineRender3d` takes precedence.
+
+Run `cargo run --release --example spine_stress -- --count 256 --csv stress.csv` to measure frame time, animation time, and mesh build time on your machine. Repeat with `--direct` to compare. The mesh build timer excludes render-world uploads, so compare `frame_ms` too.
 
 ## Version compatibility
 

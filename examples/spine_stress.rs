@@ -15,8 +15,9 @@
 //! - `--anim <name>`: animation to play (default `run`, falling back to the
 //!   rig's first animation).
 //! - `--count <N>`: initial skeleton count (default 1).
-//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms` row per
-//!   frame. Values are the smoothed diagnostics.
+//! - `--direct`: stream 2D command geometry with `SpineDirect2d`.
+//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms,frame_ms` row
+//!   per frame. Only `frame_ms` is unsmoothed.
 //! - `--width <w>` / `--height <h>`: window resolution; needs both.
 //! - `--assets <path>` / `SPINE_EXAMPLES_DIR`: asset root, as in
 //!   `spine_browser`.
@@ -58,6 +59,7 @@ fn grid_root_of(count: usize) -> usize {
 
 #[derive(Default, Debug, Clone)]
 struct Cli {
+    direct: bool,
     assets: Option<PathBuf>,
     rig: Option<String>,
     anim: Option<String>,
@@ -71,19 +73,19 @@ fn parse_cli() -> Cli {
     let mut cli = Cli::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let (key, value) = if let Some((k, v)) = a.split_once('=') {
-            (k.to_string(), Some(v.to_string()))
-        } else {
-            (a, args.next())
-        };
-        match key.as_str() {
-            "--assets" => cli.assets = value.map(PathBuf::from),
-            "--rig" => cli.rig = value,
-            "--anim" => cli.anim = value,
-            "--count" => cli.count = value.and_then(|v| v.parse().ok()),
-            "--csv" => cli.csv = value.map(PathBuf::from),
-            "--width" => cli.width = value.and_then(|v| v.parse().ok()),
-            "--height" => cli.height = value.and_then(|v| v.parse().ok()),
+        let (key, inline) = a
+            .split_once('=')
+            .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+        let mut value = || inline.map(str::to_owned).or_else(|| args.next());
+        match key {
+            "--direct" => cli.direct = true,
+            "--assets" => cli.assets = value().map(PathBuf::from),
+            "--rig" => cli.rig = value(),
+            "--anim" => cli.anim = value(),
+            "--count" => cli.count = value().and_then(|v| v.parse().ok()),
+            "--csv" => cli.csv = value().map(PathBuf::from),
+            "--width" => cli.width = value().and_then(|v| v.parse().ok()),
+            "--height" => cli.height = value().and_then(|v| v.parse().ok()),
             _ => {}
         }
     }
@@ -92,6 +94,7 @@ fn parse_cli() -> Cli {
 
 #[derive(Resource)]
 struct StressConfig {
+    direct: bool,
     rig: RigEntry,
     anim_override: Option<String>,
     initial_count: usize,
@@ -184,7 +187,7 @@ fn main() -> ExitCode {
             .write(true)
             .open(p)
             .expect("open --csv path");
-        writeln!(file, "frame,count,fps,tick_ms,build_ms").unwrap();
+        writeln!(file, "frame,count,fps,tick_ms,build_ms,frame_ms").unwrap();
         CsvWriter { file, frame: 0 }
     });
 
@@ -201,6 +204,7 @@ fn main() -> ExitCode {
     .add_plugins(SpinePlugin)
     .add_plugins(FrameTimeDiagnosticsPlugin::default())
     .insert_resource(StressConfig {
+        direct: cli.direct,
         rig,
         anim_override: cli.anim.or_else(|| Some("run".to_string())),
         initial_count,
@@ -427,14 +431,15 @@ fn spawn_one(
     // Desynchronize instances so they don't all show the same pose.
     let offset = jitter(state.spawn_counter) * 5.0;
     state.spawn_counter += 1;
-    let entity = commands
-        .spawn((
-            sk,
-            Transform::from_translation(pos.extend(0.0)),
-            NeedsTimeOffset(offset),
-        ))
-        .id();
-    state.spawned.push(entity);
+    let mut entity = commands.spawn((
+        sk,
+        Transform::from_translation(pos.extend(0.0)),
+        NeedsTimeOffset(offset),
+    ));
+    if cfg.direct {
+        entity.insert(spine_bevy::SpineDirect2d);
+    }
+    state.spawned.push(entity.id());
 }
 
 /// Once a skeleton has loaded, advances its animation by its
@@ -538,6 +543,7 @@ fn update_hud(
 
 fn write_csv_row(
     mut writer: ResMut<CsvWriter>,
+    time: Res<Time<Real>>,
     state: Res<StressState>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
@@ -558,7 +564,8 @@ fn write_csv_row(
         .unwrap_or(0.0);
     let _ = writeln!(
         writer.file,
-        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3}",
+        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3},{:.3}",
+        time.delta_secs_f64() * 1000.0,
     );
 }
 
