@@ -4,6 +4,10 @@
 
 use std::sync::Arc;
 
+use bevy::camera::{
+    primitives::Aabb,
+    visibility::{NoCpuCulling, NoFrustumCulling, RenderLayers, VisibilityRange},
+};
 use bevy::prelude::*;
 
 use spine_runtime::animation::{
@@ -141,27 +145,30 @@ pub fn tick_spine_skeletons(
             &mut SpineSkeleton,
             Option<&SpinePoseCache>,
             Ref<Visibility>,
-            Option<(&ViewVisibility, &bevy::camera::primitives::Aabb)>,
+            Entity,
             Has<SpineRender3d>,
         ),
         With<SpineInitialized>,
+    >,
+    culling: Query<
+        (&ViewVisibility, Option<&RenderLayers>, Has<Aabb>),
+        (
+            Without<VisibilityRange>,
+            Without<NoCpuCulling>,
+            Without<NoFrustumCulling>,
+        ),
     >,
 ) {
     let base_dt = time.delta_secs();
     query
         .par_iter_mut()
-        .for_each(|(mut sk, cache, visibility, bounds, is_3d)| {
+        .for_each(|(mut sk, cache, visibility, entity, is_3d)| {
             if sk.paused {
                 return;
             }
             let physics = sk.physics;
             let dt = base_dt * sk.time_scale;
-            // A child mesh only covers the current pose. Culling from it can
-            // hide a looping rig forever, even as the animation moves on screen.
-            let idle = sk.time_scale == 0.0
-                || *visibility == Visibility::Hidden
-                || (cache == Some(&SpinePoseCache::Offscreen)
-                    && bounds.is_some_and(|(visible, _)| !visible.get()));
+            let idle = sk.time_scale == 0.0 || *visibility == Visibility::Hidden;
             let edited = sk.is_changed() || visibility.is_changed();
             let Some(state) = sk.bypass_change_detection().state.as_mut() else {
                 return;
@@ -171,7 +178,25 @@ pub fn tick_spine_skeletons(
             } else {
                 !state.materials.is_empty()
             };
-            let reuse = idle && cache.is_some() && !edited && drawn && can_defer(state);
+            // Only the root box covers the whole animation. Its visibility
+            // says nothing about a mesh drawn on a different camera layer.
+            let offscreen = || {
+                let Ok((visible, layers, true)) = culling.get(entity) else {
+                    return false;
+                };
+                !visible.get()
+                    && state.children.iter().all(|&child| {
+                        culling.get(child).is_ok_and(|(view, child_layers, _)| {
+                            !view.get()
+                                && child_layers.unwrap_or_default() == layers.unwrap_or_default()
+                        })
+                    })
+            };
+            let reuse = cache.is_some()
+                && !edited
+                && drawn
+                && (idle || (cache == Some(&SpinePoseCache::Offscreen) && offscreen()))
+                && can_defer(state);
             state.animation_state.update(dt);
             state.events.clear();
             if reuse {

@@ -144,6 +144,30 @@ fn frozen_pose_reuses_mesh_until_edited_or_switched_to_3d() {
 }
 
 #[test]
+fn culled_parent_does_not_freeze_a_mesh_on_another_layer() {
+    use bevy::camera::{primitives::Aabb, visibility::RenderLayers};
+
+    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::Offscreen);
+    app.world_mut().entity_mut(entity).insert((
+        Aabb::from_min_max(Vec3::splat(-4.), Vec3::new(104., 4., 4.)),
+        ViewVisibility::HIDDEN,
+    ));
+    app.update();
+    let child = state(&app, entity).children[0];
+    // The mesh starts outside the layer-1 camera and moves into its view.
+    app.world_mut()
+        .entity_mut(child)
+        .insert((RenderLayers::layer(1), ViewVisibility::HIDDEN));
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 25.);
+    app.world_mut()
+        .entity_mut(child)
+        .insert(ViewVisibility::VISIBLE);
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 50.);
+}
+
+#[test]
 fn offscreen_pose_uses_the_whole_loop_not_the_last_mesh() {
     use bevy::camera::primitives::Aabb;
 

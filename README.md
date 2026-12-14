@@ -100,7 +100,9 @@ the last pose. Leave the cache off if gameplay reads those bone positions.
 For offscreen culling, use `SpinePoseCache::Offscreen` and put an `Aabb` on the
 skeleton entity that covers every pose in local space. The plugin checks Bevy's
 visibility for that box from the previous frame. A returning rig may show the
-cached pose for one frame. Without a box, only hidden or frozen rigs reuse poses.
+cached pose for one frame. The plugin keeps playing if the box is missing, the
+mesh and skeleton use different render layers, or either has a visibility range
+or opts out of frustum or CPU culling.
 
 To change something on the frame it should take effect, order your system `.before(SpineSet::Tick)`.
 
