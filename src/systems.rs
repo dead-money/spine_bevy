@@ -111,7 +111,7 @@ pub fn ensure_spine_render_marker(
 
 // Event-only advancement discards rotation history and doesn't apply the
 // terminal zero-weight pose. Never defer a mix, transition or finite end.
-fn can_defer(state: &SpineSkeletonState, frozen: bool, hidden: bool) -> bool {
+fn can_defer(state: &SpineSkeletonState) -> bool {
     let anim = &state.animation_state;
     if anim.tracks().len() != 1 || !state.skeleton.data().constraints.is_empty() {
         return false;
@@ -119,8 +119,7 @@ fn can_defer(state: &SpineSkeletonState, frozen: bool, hidden: bool) -> bool {
     let Some(track) = anim.track(0).and_then(|id| anim.entry(id)) else {
         return false;
     };
-    (hidden || frozen || anim.time_scale == 0.0 || track.time_scale == 0.0)
-        && track.alpha == 1.0
+    track.alpha == 1.0
         && track.delay <= 0.0
         && track.track_end == f32::MAX
         && track.mixing_from.is_none()
@@ -155,42 +154,36 @@ pub fn tick_spine_skeletons(
             if sk.paused {
                 return;
             }
-            let scale = sk.time_scale;
             let physics = sk.physics;
-            let dt = base_dt * scale;
-            let changed = sk.is_changed() || visibility.is_changed();
+            let dt = base_dt * sk.time_scale;
+            let idle = sk.time_scale == 0.0 || *visibility == Visibility::Hidden;
+            let edited = sk.is_changed() || visibility.is_changed();
             let Some(state) = sk.bypass_change_detection().state.as_mut() else {
                 return;
             };
             let reuse = cache.is_some_and(|mut cache| {
-                // Require a previous draw in this mode, even when starting hidden.
-                let ready = !changed
-                    && if is_3d {
-                        !state.materials_3d.is_empty()
-                    } else {
-                        !state.materials.is_empty()
-                    };
-                let offscreen = || {
-                    cache.offscreen
-                        && cache.skipped < 59
+                // Visible playback skips track inspection and child lookups.
+                if !idle && cache.offscreen_frames.is_none() {
+                    return false;
+                }
+                let first_draw = if is_3d {
+                    state.materials_3d.is_empty()
+                } else {
+                    state.materials.is_empty()
+                };
+                if edited || first_draw || !can_defer(state) {
+                    return false;
+                }
+                idle || cache.offscreen_frames.as_mut().is_some_and(|frames| {
+                    // Motion within a culled rig can bring it back into view.
+                    let skip = *frames < 59
                         && state
                             .children
                             .iter()
-                            .all(|&child| views.get(child).is_ok_and(|v| !v.get()))
-                };
-                let reuse = ready
-                    && can_defer(
-                        state,
-                        scale == 0.0,
-                        *visibility == Visibility::Hidden || offscreen(),
-                    );
-                cache.reuse = reuse;
-                cache.skipped = if reuse {
-                    cache.skipped.saturating_add(1)
-                } else {
-                    0
-                };
-                reuse
+                            .all(|&child| views.get(child).is_ok_and(|v| !v.get()));
+                    *frames = if skip { *frames + 1 } else { 0 };
+                    skip
+                })
             });
             state.animation_state.update(dt);
             state.events.clear();

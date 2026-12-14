@@ -91,6 +91,9 @@ fn hidden_pose_keeps_events_and_catches_up_on_reveal() {
     app.update();
     assert_eq!(x(&app), 75.);
     assert_eq!(events(&mut app), 0);
+    app.update();
+    assert_eq!(x(&app), 0.);
+    assert_eq!(modifications::<Mesh>(&mut app), 2);
 }
 
 #[test]

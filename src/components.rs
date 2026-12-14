@@ -32,9 +32,7 @@ pub struct SpineRender3d;
 /// stale while hidden. Omit this on rigs whose pose drives gameplay.
 #[derive(Component, Default)]
 pub struct SpinePoseCache {
-    pub(crate) offscreen: bool,
-    pub(crate) skipped: u8,
-    pub(crate) reuse: bool,
+    pub(crate) offscreen_frames: Option<u8>,
 }
 
 impl SpinePoseCache {
@@ -44,8 +42,7 @@ impl SpinePoseCache {
     #[must_use]
     pub fn with_offscreen_culling() -> Self {
         Self {
-            offscreen: true,
-            ..default()
+            offscreen_frames: Some(0),
         }
     }
 }
