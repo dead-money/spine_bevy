@@ -65,13 +65,14 @@ pub struct SpineSkeletonState {
     /// [`crate::systems::drain_spine_events`].
     pub events: Vec<Event>,
     /// One mesh per render-command index, grown to the largest command
-    /// count seen. Index-parallel with `children` and the material vec in use.
+    /// count seen. Empty with [`crate::SpineDirect2d`], which needs no mesh
+    /// or material assets.
     pub meshes: Vec<Handle<Mesh>>,
     /// Materials for the 2D pipeline; empty when drawing in 3D.
     pub materials: Vec<Handle<SpineMaterial>>,
     /// Materials for [`SpineRender3d`] skeletons; empty otherwise.
     pub materials_3d: Vec<Handle<SpineMaterial3d>>,
-    /// Child mesh entities. Ones past the current command count are hidden,
+    /// Child draw entities. Ones past the current command count are hidden,
     /// not despawned, so they can be reused.
     pub children: Vec<Entity>,
 }

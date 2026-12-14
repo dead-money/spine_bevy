@@ -17,7 +17,7 @@ use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3
 
 /// Local Z step per render command, so the transparent phases (sorted by z in
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
-const Z_OFFSET_PER_COMMAND: f32 = 0.001;
+pub(crate) const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 
 /// Writes each [`SpineRender2d`] skeleton's render commands into one child
 /// `Mesh2d` + [`SpineMaterial`] per command. Children are spawned only when
@@ -26,7 +26,14 @@ const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 #[allow(clippy::type_complexity)]
 pub fn build_spine_meshes(
     commands: Commands,
-    query: Query<(Entity, &mut SpineSkeleton), (With<SpineRender2d>, Without<SpineRender3d>)>,
+    query: Query<
+        (Entity, &mut SpineSkeleton),
+        (
+            With<SpineRender2d>,
+            Without<SpineRender3d>,
+            Without<crate::SpineDirect2d>,
+        ),
+    >,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     meshes: ResMut<Assets<Mesh>>,
@@ -135,12 +142,7 @@ fn build_meshes<M: DrawMaterial>(
 
         // Switching pipelines invalidates the old children's mesh components.
         if M::handles(state).len() != state.children.len() {
-            for child in state.children.drain(..) {
-                commands.entity(child).try_despawn();
-            }
-            state.meshes.clear();
-            state.materials.clear();
-            state.materials_3d.clear();
+            clear_children(&mut commands, state);
         }
 
         let count = state.renderer.commands().len();
@@ -191,6 +193,15 @@ fn build_meshes<M: DrawMaterial>(
             }
         }
     }
+}
+
+pub(crate) fn clear_children(commands: &mut Commands, state: &mut SpineSkeletonState) {
+    for child in state.children.drain(..) {
+        commands.entity(child).try_despawn();
+    }
+    state.meshes.clear();
+    state.materials.clear();
+    state.materials_3d.clear();
 }
 
 fn empty_mesh() -> Mesh {

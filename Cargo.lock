@@ -5060,6 +5060,7 @@ name = "spine_bevy"
 version = "0.3.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "serde",
  "spine_runtime",
  "thiserror 2.0.18",
