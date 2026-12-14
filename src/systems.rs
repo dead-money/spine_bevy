@@ -111,20 +111,12 @@ pub fn ensure_spine_render_marker(
 /// updates and applies its [`AnimationState`], collects keyframe events,
 /// updates world transforms with the component's [`Physics`] mode, and
 /// renders into its [`SkeletonRenderer`]. Runs in parallel over skeletons.
-#[allow(clippy::type_complexity)]
 pub fn tick_spine_skeletons(
     time: Res<Time>,
-    mut query: Query<
-        (
-            &mut SpineSkeleton,
-            Has<crate::SpineDirect2d>,
-            Has<SpineRender3d>,
-        ),
-        With<SpineInitialized>,
-    >,
+    mut query: Query<&mut SpineSkeleton, With<SpineInitialized>>,
 ) {
     let base_dt = time.delta_secs();
-    query.par_iter_mut().for_each(|(mut sk, direct, in_3d)| {
+    query.par_iter_mut().for_each(|mut sk| {
         if sk.paused {
             return;
         }
@@ -142,19 +134,7 @@ pub fn tick_spine_skeletons(
             .apply(&mut state.skeleton, &mut state.events);
         state.skeleton.update(dt);
         state.skeleton.update_world_transform(physics);
-        // Only the direct shader reads both tints per vertex. Restore the
-        // application's options for callers that inspect or reuse the renderer.
-        let options = state.renderer.options();
-        if direct && !in_3d {
-            state
-                .renderer
-                .set_options(spine_runtime::render::RenderOptions {
-                    merge_colors: true,
-                    ..options
-                });
-        }
-        state.renderer.render(&state.skeleton);
-        state.renderer.set_options(options);
+        let _ = state.renderer.render(&state.skeleton);
     });
 }
 

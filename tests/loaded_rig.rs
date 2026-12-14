@@ -1,4 +1,4 @@
-//! Exercise the render paths with small, loaded skeletons and no GPU.
+//! Exercise both render paths with a real, single-quad skeleton and no GPU.
 use bevy::{asset::AssetPlugin, mesh::MeshPlugin, prelude::*};
 use spine_bevy::{
     SpineAtlasAsset, SpineDirect2d, SpineMaterial, SpineMaterial3d, SpinePlugin, SpineRender3d,
@@ -10,17 +10,6 @@ use spine_runtime::{
 };
 
 fn rig() -> (App, Entity) {
-    rig_from_json(
-        r#"{
-        "bones": [{"name":"root"}],
-        "slots": [{"name":"slot","bone":"root","attachment":"quad"}],
-        "skins": [{"name":"default","attachments":{"slot":{"quad":{"width":8,"height":8}}}}],
-        "animations": {"idle": {}}
-    }"#,
-    )
-}
-
-fn rig_from_json(json: &str) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -32,7 +21,14 @@ fn rig_from_json(json: &str) -> (App, Entity) {
     let atlas = Atlas::parse("page.png\nsize: 8,8\nquad\nbounds: 0,0,8,8\n").unwrap();
     let mut loader = AtlasAttachmentLoader::new(&atlas);
     let data = SkeletonJson::with_loader(&mut loader)
-        .read_str(json)
+        .read_str(
+            r#"{
+        "bones": [{"name":"root"}],
+        "slots": [{"name":"slot","bone":"root","attachment":"quad"}],
+        "skins": [{"name":"default","attachments":{"slot":{"quad":{"width":8,"height":8}}}}],
+        "animations": {"idle": {}}
+    }"#,
+        )
         .unwrap();
     let world = app.world_mut();
     let atlas = world
@@ -108,52 +104,56 @@ fn children_inherit_visibility_from_the_first_frame_and_survive_reuse() {
 }
 
 #[test]
-fn direct_batches_tints_but_keeps_blend_boundaries_and_restores_meshes() {
-    let (mut app, entity) = rig_from_json(
-        r#"{
-        "bones": [{"name":"root"}],
-        "slots": [
-            {"name":"red","bone":"root","attachment":"quad","color":"ff0000ff"},
-            {"name":"blue","bone":"root","attachment":"quad","color":"0000ffff"},
-            {"name":"glow","bone":"root","attachment":"quad","blend":"additive"}
-        ],
-        "skins": [{"name":"default","attachments":{
-            "red":{"quad":{"width":8,"height":8}},
-            "blue":{"quad":{"x":8,"width":8,"height":8}},
-            "glow":{"quad":{"width":8,"height":8}}
-        }}]
-    }"#,
-    );
-    app.world_mut().entity_mut(entity).insert(SpineDirect2d);
-    app.update();
-    let direct = state(&app, entity);
-    assert!(direct.meshes.is_empty() && direct.materials.is_empty());
-    assert_eq!(direct.children.len(), 2);
-    let first = &direct.renderer.commands()[0];
-    assert_eq!(first.num_vertices(), 8);
-    assert_eq!((first.colors[0], first.colors[4]), (0xffff0000, 0xff0000ff));
-    let children = direct.children.clone();
-    let bounds = app
+fn streamed_rigs_share_the_layout_but_keep_independent_bounds() {
+    use bevy::camera::primitives::Aabb;
+
+    let (mut app, first) = rig();
+    let asset = app
         .world()
-        .get::<bevy::camera::primitives::Aabb>(children[0])
-        .unwrap();
-    assert_eq!(bounds.half_extents.x, 8.);
+        .get::<SpineSkeleton>(first)
+        .unwrap()
+        .asset
+        .clone();
+    app.world_mut().entity_mut(first).insert(SpineDirect2d);
+    let second = app
+        .world_mut()
+        .spawn((SpineSkeleton::new(asset), SpineDirect2d))
+        .id();
     app.update();
-    assert_eq!(state(&app, entity).children, children);
-    app.world_mut().entity_mut(entity).insert(SpineRender3d);
+    let child = state(&app, first).children[0];
+    let other = state(&app, second).children[0];
+    assert_eq!(state(&app, first).meshes, state(&app, second).meshes);
+    app.world_mut()
+        .get_mut::<SpineSkeleton>(first)
+        .unwrap()
+        .skeleton_mut()
+        .unwrap()
+        .x = 16.;
     app.update();
-    assert_eq!(state(&app, entity).materials_3d.len(), 3);
-    assert!(
-        children
-            .iter()
-            .all(|&child| app.world().get_entity(child).is_err())
+    assert_eq!(modifications::<Mesh>(&mut app), 0);
+    assert_eq!(state(&app, first).children, [child]);
+    assert_eq!(app.world().get::<Aabb>(child).unwrap().center.x, 16.);
+    assert_eq!(app.world().get::<Aabb>(other).unwrap().center.x, 0.);
+
+    app.world_mut().entity_mut(first).remove::<SpineDirect2d>();
+    app.world_mut().entity_mut(second).insert(SpineRender3d);
+    app.update();
+    assert!(app.world().get_entity(child).is_err());
+    assert!(app.world().get_entity(other).is_err());
+    let mesh = &state(&app, first).meshes[0];
+    assert_eq!(
+        app.world()
+            .resource::<Assets<Mesh>>()
+            .get(mesh)
+            .unwrap()
+            .count_vertices(),
+        4
     );
-    app.world_mut().entity_mut(entity).remove::<SpineRender3d>();
-    app.update();
-    assert_eq!(state(&app, entity).children.len(), 2);
-    app.world_mut().entity_mut(entity).remove::<SpineDirect2d>();
-    app.update();
-    assert_eq!(state(&app, entity).materials.len(), 3);
+    assert!(
+        app.world()
+            .get::<Mesh3d>(state(&app, second).children[0])
+            .is_some()
+    );
 }
 
 #[test]

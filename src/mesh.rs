@@ -1,44 +1,53 @@
 //! Turns each skeleton's render commands into child mesh entities.
 //!
-//! Each render command gets one child entity with its own mesh and material,
-//! reused across frames.
+//! Each render command gets a reusable child and material. Direct 2D
+//! children share a layout mesh; other children own their mesh.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::{primitives::Aabb, visibility::NoAutoAabb};
 use bevy::mesh::{Indices, Mesh3d, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
+use bevy::render::batching::NoAutomaticBatching;
 use bevy::sprite_render::MeshMaterial2d;
 
 use spine_runtime::render::RenderCommand;
 
 use crate::asset::SpineAtlasAsset;
 use crate::components::{SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState};
+use crate::direct::{self, CommandIndex, SpineDirect2d};
 use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d};
+
+type ChildrenQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Visibility,
+        Option<(&'static mut Aabb, &'static mut CommandIndex)>,
+    ),
+>;
 
 /// Local Z step per render command, so the transparent phases (sorted by z in
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
-pub(crate) const Z_OFFSET_PER_COMMAND: f32 = 0.001;
+const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 
 /// Writes each [`SpineRender2d`] skeleton's render commands into one child
 /// `Mesh2d` + [`SpineMaterial`] per command. Children are spawned only when
 /// the command count grows; extras are hidden. Skips paused skeletons and
 /// those whose asset or atlas isn't loaded.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn build_spine_meshes(
     commands: Commands,
     query: Query<
-        (Entity, &mut SpineSkeleton),
-        (
-            With<SpineRender2d>,
-            Without<SpineRender3d>,
-            Without<crate::SpineDirect2d>,
-        ),
+        (Entity, &mut SpineSkeleton, Has<SpineDirect2d>),
+        (With<SpineRender2d>, Without<SpineRender3d>),
     >,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<SpineMaterial>>,
-    child_vis: Query<&mut Visibility>,
+    children: ChildrenQuery,
+    mut layout: Local<Option<Handle<Mesh>>>,
 ) {
     build_meshes(
         commands,
@@ -47,7 +56,8 @@ pub fn build_spine_meshes(
         skeleton_assets,
         meshes,
         materials,
-        child_vis,
+        children,
+        Some(&mut layout),
     );
 }
 
@@ -56,12 +66,12 @@ pub fn build_spine_meshes(
 /// local space.
 pub fn build_spine_meshes_3d(
     commands: Commands,
-    query: Query<(Entity, &mut SpineSkeleton), With<SpineRender3d>>,
+    query: Query<(Entity, &mut SpineSkeleton, Has<SpineDirect2d>), With<SpineRender3d>>,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<SpineMaterial3d>>,
-    child_vis: Query<&mut Visibility>,
+    children: ChildrenQuery,
 ) {
     build_meshes(
         commands,
@@ -70,7 +80,8 @@ pub fn build_spine_meshes_3d(
         skeleton_assets,
         meshes,
         materials,
-        child_vis,
+        children,
+        None,
     );
 }
 
@@ -117,16 +128,21 @@ impl DrawMaterial for SpineMaterial3d {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_meshes<M: DrawMaterial>(
     mut commands: Commands,
-    mut query: Query<(Entity, &mut SpineSkeleton), impl bevy::ecs::query::QueryFilter>,
+    mut query: Query<
+        (Entity, &mut SpineSkeleton, Has<SpineDirect2d>),
+        impl bevy::ecs::query::QueryFilter,
+    >,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<M>>,
-    mut child_vis: Query<&mut Visibility>,
+    mut children: ChildrenQuery,
+    mut direct_layout: Option<&mut Option<Handle<Mesh>>>,
 ) {
-    for (parent, mut sk) in &mut query {
+    for (parent, mut sk, wants_direct) in &mut query {
         if sk.paused {
             continue;
         }
@@ -141,8 +157,20 @@ fn build_meshes<M: DrawMaterial>(
         };
 
         // Switching pipelines invalidates the old children's mesh components.
-        if M::handles(state).len() != state.children.len() {
-            clear_children(&mut commands, state);
+        let direct = wants_direct && direct_layout.is_some();
+        let was_direct = direct_layout
+            .as_deref()
+            .and_then(Option::as_ref)
+            .is_some_and(|layout| state.meshes.first() == Some(layout));
+        if M::handles(state).len() != state.children.len()
+            || (!state.children.is_empty() && was_direct != direct)
+        {
+            for child in state.children.drain(..) {
+                commands.entity(child).try_despawn();
+            }
+            state.meshes.clear();
+            state.materials.clear();
+            state.materials_3d.clear();
         }
 
         let count = state.renderer.commands().len();
@@ -155,26 +183,46 @@ fn build_meshes<M: DrawMaterial>(
                 .unwrap_or_default();
             let material = M::new(texture, colors_from_command(cmd), cmd.blend_mode.into());
             if i == state.children.len() {
-                let mut mesh = empty_mesh();
-                write_mesh_from_command(&mut mesh, cmd);
-                let mesh = meshes.add(mesh);
+                let mesh =
+                    if let Some(layout) = direct_layout.as_deref_mut().filter(|_| wants_direct) {
+                        layout
+                            .get_or_insert_with(|| meshes.add(layout_mesh()))
+                            .clone()
+                    } else {
+                        let mut mesh = empty_mesh();
+                        write_mesh_from_command(&mut mesh, cmd);
+                        meshes.add(mesh)
+                    };
                 let material = materials.add(material);
-                let child = commands
-                    .spawn((
-                        M::child(mesh.clone(), material.clone()),
-                        Transform::from_xyz(0.0, 0.0, i as f32 * Z_OFFSET_PER_COMMAND),
-                        Visibility::Inherited,
-                        ChildOf(parent),
-                    ))
-                    .id();
+                let mut child = commands.spawn((
+                    M::child(mesh.clone(), material.clone()),
+                    Transform::from_xyz(0.0, 0.0, i as f32 * Z_OFFSET_PER_COMMAND),
+                    Visibility::Inherited,
+                    ChildOf(parent),
+                ));
+                if direct {
+                    child.insert((
+                        CommandIndex(i),
+                        direct::bounds(cmd),
+                        NoAutoAabb,
+                        NoAutomaticBatching,
+                    ));
+                }
+                let child = child.id();
                 state.meshes.push(mesh);
                 M::handles(state).push(material);
                 state.children.push(child);
                 continue;
             }
 
-            if let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
-                write_mesh_from_command(mesh.into_inner(), cmd);
+            if let Ok((mut vis, draw)) = children.get_mut(state.children[i]) {
+                vis.set_if_neq(Visibility::Inherited);
+                if let Some((mut bounds, mut index)) = draw {
+                    *bounds = direct::bounds(cmd);
+                    index.set_changed();
+                } else if !direct && let Some(mesh) = meshes.get_mut(&state.meshes[i]) {
+                    write_mesh_from_command(mesh.into_inner(), cmd);
+                }
             }
             // Bevy emits Modified on mutable dereference, forcing re-extraction.
             if let Some(mut current) = materials.get_mut(&M::handles(state)[i])
@@ -182,26 +230,23 @@ fn build_meshes<M: DrawMaterial>(
             {
                 *current = material;
             }
-            if let Ok(mut vis) = child_vis.get_mut(state.children[i]) {
-                vis.set_if_neq(Visibility::Inherited);
-            }
         }
 
         for &child in &state.children[count..] {
-            if let Ok(mut vis) = child_vis.get_mut(child) {
+            if let Ok((mut vis, _)) = children.get_mut(child) {
                 vis.set_if_neq(Visibility::Hidden);
             }
         }
     }
 }
 
-pub(crate) fn clear_children(commands: &mut Commands, state: &mut SpineSkeletonState) {
-    for child in state.children.drain(..) {
-        commands.entity(child).try_despawn();
-    }
-    state.meshes.clear();
-    state.materials.clear();
-    state.materials_3d.clear();
+// Material2d needs an indexed mesh for pipeline specialization. The actual
+// geometry and bounds come from the command, never this degenerate triangle.
+fn layout_mesh() -> Mesh {
+    empty_mesh()
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.; 3]])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2]])
+        .with_inserted_indices(Indices::U16(vec![0; 3]))
 }
 
 fn empty_mesh() -> Mesh {

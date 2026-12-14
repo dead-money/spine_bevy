@@ -1,172 +1,69 @@
-//! Direct 2D draws. The children carry bounds and ordering, not mesh assets.
-//! All views share the same packed geometry and atlas bindings.
+//! Stream command geometry through Bevy's existing Mesh2d material pass.
 
 use std::ops::Range;
 
 use bevy::{
-    asset::{embedded_asset, load_embedded_asset},
-    camera::{
-        primitives::Aabb,
-        visibility::{self, VisibilityClass},
-    },
+    camera::primitives::Aabb,
     core_pipeline::core_2d::Transparent2d,
     ecs::{
         change_detection::Tick,
-        query::ROQueryItem,
         system::{SystemParamItem, lifetimeless::SRes},
     },
-    math::FloatOrd,
-    mesh::VertexBufferLayout,
-    platform::collections::HashMap,
     prelude::*,
     render::{
-        Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderStartup,
-        RenderSystems,
-        render_asset::RenderAssets,
+        Extract, ExtractSchedule, GpuResourceAppExt, Render, RenderApp, RenderSystems,
         render_phase::{
-            AddRenderCommand, DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand,
-            RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
+            AddRenderCommand, DrawFunctions, PhaseItem, RenderCommand, RenderCommandResult,
+            SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
         },
-        render_resource::*,
+        render_resource::{BufferUsages, IndexFormat, RawBufferVec},
         renderer::{RenderDevice, RenderQueue},
-        sync_world::{MainEntity, MainEntityHashMap, SyncToRenderWorld},
-        texture::GpuImage,
-        view::{ExtractedView, RenderVisibleEntities},
+        sync_world::{MainEntity, MainEntityHashMap},
     },
     sprite_render::{
-        SetSpriteViewBindGroup, SpritePipeline, SpritePipelineKey, SpriteRenderPlugin,
-        init_sprite_pipeline,
+        MATERIAL_2D_BIND_GROUP_INDEX, SetMaterial2dBindGroup, SetMesh2dBindGroup,
+        SetMesh2dViewBindGroup,
     },
 };
-use bytemuck::{Pod, Zeroable};
 
-use crate::{
-    SpineAtlasAsset, SpineBlendMode, SpineRender3d, SpineSet, SpineSkeleton, SpineSkeletonAsset,
-    mesh,
-};
+use crate::SpineSkeleton;
 
-/// Draw this skeleton directly in the transparent 2D phase. Adjacent slots
-/// with the same atlas page and blend mode can share a draw across tint changes.
-/// Requires Bevy's sprite renderer. [`SpineRender3d`] takes precedence.
+/// Stream 2D geometry from the runtime instead of modifying a mesh asset
+/// per command. The children share a layout mesh; their CPU mesh data does
+/// not represent the pose. Ignored in 3D.
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct SpineDirect2d;
 
-pub(crate) fn register(app: &mut App) {
-    app.add_systems(Update, build_draws.in_set(SpineSet::BuildMeshes));
-    if app.get_sub_app(RenderApp).is_none() || !app.is_plugin_added::<SpriteRenderPlugin>() {
-        return;
-    }
-    embedded_asset!(app, "direct.wesl");
-    app.sub_app_mut(RenderApp)
-        .init_gpu_resource::<Geometry>()
-        .init_gpu_resource::<AtlasBindings>()
-        .init_gpu_resource::<SpecializedRenderPipelines<DirectPipeline>>()
-        .add_render_command::<Transparent2d, DirectDraw>()
-        .add_systems(RenderStartup, init_pipeline.after(init_sprite_pipeline))
-        .add_systems(ExtractSchedule, extract)
-        .add_systems(
-            Render,
-            (
-                queue_draws.in_set(RenderSystems::Queue),
-                upload.in_set(RenderSystems::PrepareResources),
-                bind_pages.in_set(RenderSystems::PrepareBindGroups),
-            ),
-        );
-}
-
+/// Index in the parent's rendered commands. Marked changed on each new pose.
 #[derive(Component)]
-#[require(VisibilityClass, SyncToRenderWorld)]
-#[component(on_add = visibility::add_visibility_class::<Self>)]
-struct Draw {
-    command: usize,
-    texture: Option<AssetId<Image>>,
+pub struct CommandIndex(pub(crate) usize);
+
+pub(crate) fn bounds(command: &spine_runtime::render::RenderCommand) -> Aabb {
+    let (left, right, bottom, top) = command.position_bounds().expect("nonempty render command");
+    Aabb::from_min_max(Vec3::new(left, bottom, 0.), Vec3::new(right, top, 0.))
 }
 
-#[allow(clippy::type_complexity)]
-fn build_draws(
-    mut commands: Commands,
-    mut rigs: Query<(Entity, &mut SpineSkeleton), (With<SpineDirect2d>, Without<SpineRender3d>)>,
-    skeletons: Res<Assets<SpineSkeletonAsset>>,
-    atlases: Res<Assets<SpineAtlasAsset>>,
-    mut children: Query<(&mut Draw, &mut Aabb, &mut Visibility)>,
-) {
-    for (parent, mut rig) in &mut rigs {
-        if rig.paused {
-            continue;
-        }
-        let Some(atlas) = skeletons
-            .get(&rig.asset)
-            .and_then(|a| atlases.get(&a.atlas))
-        else {
-            continue;
-        };
-        let Some(state) = rig.state.as_mut() else {
-            continue;
-        };
-        if !state.meshes.is_empty() {
-            mesh::clear_children(&mut commands, state);
-        }
-        let batches = state.renderer.commands();
-        for (command, batch) in batches.iter().enumerate() {
-            let (left, right, bottom, top) =
-                batch.position_bounds().expect("nonempty render command");
-            let bounds = Aabb::from_min_max(Vec3::new(left, bottom, 0.), Vec3::new(right, top, 0.));
-            let draw = Draw {
-                command,
-                texture: atlas.pages.get(batch.texture.0 as usize).map(Handle::id),
-            };
-            if let Some(&child) = state.children.get(command) {
-                let (mut current, mut aabb, mut visibility) =
-                    children.get_mut(child).expect("direct draw child");
-                *current = draw;
-                *aabb = bounds;
-                visibility.set_if_neq(Visibility::Inherited);
-            } else {
-                let child = commands
-                    .spawn((
-                        draw,
-                        bounds,
-                        Visibility::Inherited,
-                        ChildOf(parent),
-                        Transform::from_xyz(0., 0., command as f32 * mesh::Z_OFFSET_PER_COMMAND),
-                    ))
-                    .id();
-                state.children.push(child);
-            }
-        }
-        for &child in &state.children[batches.len()..] {
-            if let Ok((_, _, mut visibility)) = children.get_mut(child) {
-                visibility.set_if_neq(Visibility::Hidden);
-            }
-        }
+pub(crate) fn register(app: &mut App) {
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render
+            .init_gpu_resource::<Geometry>()
+            .add_render_command::<Transparent2d, DirectDraw>()
+            .add_systems(ExtractSchedule, extract)
+            .add_systems(
+                Render,
+                prepare
+                    .after(RenderSystems::Queue)
+                    .before(RenderSystems::PhaseSort),
+            );
     }
 }
 
-#[derive(Clone, Copy, Pod, Zeroable)]
-#[repr(C)]
-struct Vertex {
-    xy: [f32; 2],
-    uv: [f32; 2],
-    light: u32,
-    dark: u32,
-}
-
-struct Batch {
-    draw_tick: Tick,
-    transform_tick: Tick,
-    z: f32,
-    texture: AssetId<Image>,
-    blend: SpineBlendMode,
-    indices: Range<u32>,
-    instance: u32,
-}
-
+// Match the layout of a Mesh with POSITION and UV_0, in attribute ID order.
 #[derive(Resource)]
 struct Geometry {
-    vertices: RawBufferVec<Vertex>,
+    vertices: RawBufferVec<[f32; 5]>,
     indices: RawBufferVec<u32>,
-    transforms: RawBufferVec<[[f32; 4]; 3]>,
-    batches: MainEntityHashMap<Batch>,
+    ranges: MainEntityHashMap<(Tick, Range<u32>)>,
 }
 
 impl Default for Geometry {
@@ -174,247 +71,122 @@ impl Default for Geometry {
         Self {
             vertices: RawBufferVec::new(BufferUsages::VERTEX),
             indices: RawBufferVec::new(BufferUsages::INDEX),
-            transforms: RawBufferVec::new(BufferUsages::VERTEX),
-            batches: default(),
+            ranges: default(),
         }
     }
 }
 
 #[allow(clippy::type_complexity)]
 fn extract(
-    draws: Extract<
-        Query<(
-            Entity,
-            Ref<Draw>,
-            &ChildOf,
-            Ref<GlobalTransform>,
-            &ViewVisibility,
-        )>,
-    >,
+    children: Extract<Query<(Entity, Ref<CommandIndex>, &ChildOf, &ViewVisibility)>>,
     rigs: Extract<Query<&SpineSkeleton>>,
     mut geometry: ResMut<Geometry>,
 ) {
-    // Keep the entire upload when a paused scene and its visible set are
-    // unchanged. A count alone misses a swap between two equally sized rigs.
-    let visible = || draws.iter().filter(|(_, _, _, _, v)| v.get());
-    let mut count = 0;
-    let unchanged = visible().all(|(entity, draw, _, transform, _)| {
-        count += 1;
+    // Transforms and materials are still Bevy's. A paused scene can move
+    // without invalidating either geometry buffer.
+    let visible = || children.iter().filter(|(_, _, _, vis)| vis.get());
+    if visible().all(|(id, index, _, _)| {
         geometry
-            .batches
-            .get(&MainEntity::from(entity))
-            .is_some_and(|batch| {
-                batch.draw_tick == draw.last_changed()
-                    && batch.transform_tick == transform.last_changed()
-            })
-    });
-    if unchanged && count == geometry.batches.len() {
+            .ranges
+            .get(&MainEntity::from(id))
+            .is_some_and(|(tick, _)| *tick == index.last_changed())
+    }) && visible().count() == geometry.ranges.len()
+    {
         return;
     }
-    let geo = &mut *geometry;
-    geo.batches.clear();
-    geo.vertices.clear();
-    geo.indices.clear();
-    geo.transforms.clear();
-    for (entity, draw, parent, transform, _) in visible() {
-        let Ok(rig) = rigs.get(parent.parent()) else {
+    let geometry = &mut *geometry;
+    geometry.vertices.clear();
+    geometry.indices.clear();
+    geometry.ranges.clear();
+    for (id, index, parent, _) in visible() {
+        let Some(command) = rigs
+            .get(parent.parent())
+            .ok()
+            .and_then(|rig| rig.state.as_ref())
+            .and_then(|state| state.renderer.commands().get(index.0))
+        else {
             continue;
         };
-        let Some(state) = &rig.state else { continue };
-        let Some(texture) = draw.texture else {
-            continue;
-        };
-        let Some(cmd) = state.renderer.commands().get(draw.command) else {
-            continue;
-        };
-        if cmd.indices.is_empty() {
-            continue;
-        }
-        let base = geo.vertices.len() as u32;
-        let first = geo.indices.len() as u32;
-        geo.vertices.extend((0..cmd.num_vertices()).map(|i| Vertex {
-            xy: [cmd.positions[2 * i], cmd.positions[2 * i + 1]],
-            uv: [cmd.uvs[2 * i], cmd.uvs[2 * i + 1]],
-            light: cmd.colors[i],
-            dark: cmd.dark_colors[i],
-        }));
-        geo.indices
-            .extend(cmd.indices.iter().map(|&i| base + u32::from(i)));
-        // Spine vertices have local z = 0, so omit the third column.
-        let [x, y, _, origin] = transform.to_matrix().to_cols_array_2d();
-        let instance = geo.transforms.push([x, y, origin]) as u32;
-        geo.batches.insert(
-            entity.into(),
-            Batch {
-                draw_tick: draw.last_changed(),
-                transform_tick: transform.last_changed(),
-                z: origin[2],
-                texture,
-                blend: cmd.blend_mode.into(),
-                indices: first..geo.indices.len() as u32,
-                instance,
-            },
+        let base = geometry.vertices.len() as u32;
+        let start = geometry.indices.len() as u32;
+        let positions = command.positions.as_chunks::<2>().0;
+        let uvs = command.uvs.as_chunks::<2>().0;
+        geometry.vertices.extend(
+            positions
+                .iter()
+                .zip(uvs)
+                .map(|(&[x, y], &[u, v])| [x, y, 0., u, v]),
+        );
+        geometry
+            .indices
+            .extend(command.indices.iter().map(|&i| base + u32::from(i)));
+        geometry.ranges.insert(
+            id.into(),
+            (index.last_changed(), start..geometry.indices.len() as u32),
         );
     }
 }
 
-fn upload(mut geometry: ResMut<Geometry>, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
-    if geometry.is_changed() && !geometry.batches.is_empty() {
-        let geo = geometry.bypass_change_detection();
-        geo.vertices.write_buffer(&device, &queue);
-        geo.indices.write_buffer(&device, &queue);
-        geo.transforms.write_buffer(&device, &queue);
-    }
-}
-
-#[derive(Resource)]
-struct DirectPipeline(RenderPipelineDescriptor);
-
-fn init_pipeline(mut commands: Commands, sprites: Res<SpritePipeline>, assets: Res<AssetServer>) {
-    // Reuse Bevy's view and texture layouts, including the sprite depth state.
-    let mut desc = sprites.specialize(SpritePipelineKey::from_target_format(
-        TextureFormat::Rgba8UnormSrgb,
-    ));
-    desc.label = Some("spine_direct_2d".into());
-    let shader = load_embedded_asset!(assets.as_ref(), "direct.wesl");
-    desc.vertex.shader = shader.clone();
-    desc.fragment.as_mut().unwrap().shader = shader;
-    desc.vertex.buffers = vec![
-        VertexBufferLayout::from_vertex_formats(
-            VertexStepMode::Vertex,
-            [
-                VertexFormat::Float32x2,
-                VertexFormat::Float32x2,
-                VertexFormat::Uint32,
-                VertexFormat::Uint32,
-            ],
-        ),
-        VertexBufferLayout::from_vertex_formats(
-            VertexStepMode::Instance,
-            [VertexFormat::Float32x4; 3],
-        )
-        .offset_locations_by(4),
-    ];
-    commands.insert_resource(DirectPipeline(desc));
-}
-
-impl SpecializedRenderPipeline for DirectPipeline {
-    type Key = (TextureFormat, u32, SpineBlendMode);
-    fn specialize(&self, (format, samples, blend): Self::Key) -> RenderPipelineDescriptor {
-        let mut desc = self.0.clone();
-        desc.multisample.count = samples;
-        let target = desc.fragment.as_mut().unwrap().targets[0].as_mut().unwrap();
-        target.format = format;
-        target.blend = Some(blend.blend_state());
-        desc
-    }
-}
-
-struct AtlasBinding {
-    view: TextureViewId,
-    sampler: SamplerId,
-    group: BindGroup,
-}
-
-#[derive(Resource, Default)]
-struct AtlasBindings(HashMap<AssetId<Image>, AtlasBinding>);
-
-fn bind_pages(
-    mut pages: ResMut<AtlasBindings>,
-    images: Res<RenderAssets<GpuImage>>,
-    geometry: Res<Geometry>,
+fn prepare(
+    mut geometry: ResMut<Geometry>,
     device: Res<RenderDevice>,
-    pipeline: Res<DirectPipeline>,
-    cache: Res<PipelineCache>,
-) {
-    pages.0.retain(|id, page| {
-        images.get(*id).is_some_and(|image| {
-            image.texture_view.id() == page.view && image.sampler.id() == page.sampler
-        })
-    });
-    for batch in geometry.batches.values() {
-        let Some(image) = images.get(batch.texture) else {
-            continue;
-        };
-        pages
-            .0
-            .entry(batch.texture)
-            .or_insert_with(|| AtlasBinding {
-                view: image.texture_view.id(),
-                sampler: image.sampler.id(),
-                group: device.create_bind_group(
-                    "spine_atlas",
-                    &cache.get_bind_group_layout(&pipeline.0.layout[1]),
-                    &BindGroupEntries::sequential((&image.texture_view, &image.sampler)),
-                ),
-            });
-    }
-}
-
-fn queue_draws(
-    geometry: Res<Geometry>,
-    views: Query<(&ExtractedView, &RenderVisibleEntities, &Msaa)>,
+    queue: Res<RenderQueue>,
+    functions: Res<DrawFunctions<Transparent2d>>,
     mut phases: ResMut<ViewSortedRenderPhases<Transparent2d>>,
-    draws: Res<DrawFunctions<Transparent2d>>,
-    pipeline: Res<DirectPipeline>,
-    mut pipelines: ResMut<SpecializedRenderPipelines<DirectPipeline>>,
-    cache: Res<PipelineCache>,
 ) {
-    if geometry.batches.is_empty() {
+    if geometry.ranges.is_empty() {
         return;
     }
-    let draw_function = draws.read().id::<DirectDraw>();
-    for (view, visible, msaa) in &views {
-        let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
-            continue;
-        };
-        let Some(children) = visible.get::<Draw>() else {
-            continue;
-        };
-        for (&entity, &main) in children.iter_visible() {
-            let Some(batch) = geometry.batches.get(&main) else {
-                continue;
-            };
-            let key = (view.target_format, msaa.samples(), batch.blend);
-            phase.add_transient(Transparent2d {
-                draw_function,
-                entity: (entity, main),
-                pipeline: pipelines.specialize(&cache, &pipeline, key),
-                sort_key: FloatOrd(batch.z),
-                batch_range: 0..1,
-                extra_index: PhaseItemExtraIndex::None,
-                extracted_index: usize::MAX,
-                indexed: true,
-            });
+    if geometry.is_changed() {
+        let geometry = geometry.bypass_change_detection();
+        geometry.vertices.write_buffer(&device, &queue);
+        geometry.indices.write_buffer(&device, &queue);
+    }
+    // Material2d queues retained entries keyed by the main-world entity.
+    // Only replace the draw command, leaving sort keys and pipelines intact.
+    let draw = functions.read().id::<DirectDraw>();
+    for phase in phases.values_mut() {
+        for &id in geometry.ranges.keys() {
+            if let Some(item) = phase.items.get_mut(&(Entity::PLACEHOLDER, id)) {
+                item.draw_function = draw;
+            }
         }
     }
 }
 
-type DirectDraw = (SetItemPipeline, SetSpriteViewBindGroup<0>, DrawBatch);
-struct DrawBatch;
+type DirectDraw = (
+    SetItemPipeline,
+    SetMesh2dViewBindGroup<0>,
+    SetMesh2dBindGroup<1>,
+    SetMaterial2dBindGroup<MATERIAL_2D_BIND_GROUP_INDEX>,
+    DrawGeometry,
+);
 
-impl RenderCommand<Transparent2d> for DrawBatch {
-    type Param = (SRes<Geometry>, SRes<AtlasBindings>);
+struct DrawGeometry;
+
+impl RenderCommand<Transparent2d> for DrawGeometry {
+    type Param = SRes<Geometry>;
     type ViewQuery = ();
     type ItemQuery = ();
 
     fn render<'w>(
         item: &Transparent2d,
-        _: ROQueryItem<'w, '_, Self::ViewQuery>,
-        _: Option<ROQueryItem<'w, '_, Self::ItemQuery>>,
-        (geometry, pages): SystemParamItem<'w, '_, Self::Param>,
+        _: (),
+        _: Option<()>,
+        geometry: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let geo = geometry.into_inner();
-        let batch = &geo.batches[&item.main_entity()];
-        let Some(page) = pages.into_inner().0.get(&batch.texture) else {
+        let geometry = geometry.into_inner();
+        let (Some((_, range)), Some(vertices), Some(indices)) = (
+            geometry.ranges.get(&item.main_entity()),
+            geometry.vertices.buffer(),
+            geometry.indices.buffer(),
+        ) else {
             return RenderCommandResult::Skip;
         };
-        pass.set_bind_group(1, &page.group, &[]);
-        pass.set_vertex_buffer(0, geo.vertices.buffer().unwrap().slice(..));
-        pass.set_vertex_buffer(1, geo.transforms.buffer().unwrap().slice(..));
-        pass.set_index_buffer(geo.indices.buffer().unwrap().slice(..), IndexFormat::Uint32);
-        pass.draw_indexed(batch.indices.clone(), 0, batch.instance..batch.instance + 1);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+        pass.draw_indexed(range.clone(), 0, item.batch_range.clone());
         RenderCommandResult::Success
     }
 }

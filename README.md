@@ -137,26 +137,11 @@ Blending happens in linear color space. Spine's renderers blend in gamma (sRGB) 
 
 Skeletons update in parallel. The runtime batches adjacent attachments with matching textures, blend modes, and colors. Each command uses a reusable mesh and material. The plugin skips mesh updates while paused and only changes a material when its texture, tint, or blend mode changes.
 
-### Direct 2D rendering
+For many animated 2D skeletons, add `SpineDirect2d` alongside `SpineSkeleton`. The plugin streams visible commands through a shared vertex buffer and index buffer. It still uses Bevy's `Material2d` pipeline, including the same shader, blend modes and draw order. A change to any visible command repacks the visible set. If all visible rigs are paused, moving their transforms doesn't require another geometry upload.
 
-For scenes with many animated skeletons, add `SpineDirect2d` to opt into shared vertex, index and transform buffers:
+Direct children share a layout mesh. Read the posed vertices from `state.renderer.commands()` or keep the default path if you need real `Mesh` assets for picking or editing. Adding or removing `SpineDirect2d` replaces the children on the next unpaused update. `SpineRender3d` takes precedence.
 
-```rust
-commands.spawn((SpineSkeleton::new(skeleton), spine_bevy::SpineDirect2d));
-```
-
-The direct renderer uses Bevy's sprite renderer and the same premultiplied-alpha atlases. It stores both tints per vertex, so adjacent slots can share a draw across color changes. Different atlas pages and blend modes still split draws. Each draw keeps a child for culling and Z ordering. There are no `Mesh` or `SpineMaterial` assets to edit on these children.
-
-The buffers are shared across views. A change to any visible draw, its transform, or the visible set repacks the visible geometry. An unchanged paused scene reuses the previous upload. Adding or removing `SpineDirect2d` replaces the children on the next unpaused frame. `SpineRender3d` takes precedence.
-
-Compare both paths on the same rig and count:
-
-```sh
-cargo run --release --example spine_stress -- --count 256 --csv mesh.csv
-cargo run --release --example spine_stress -- --count 256 --csv direct.csv --direct
-```
-
-The build timer covers the main-world children and mesh updates. Use frame time for the overall comparison, since direct rendering packs geometry during extraction.
+Run `cargo run --release --example spine_stress -- --count 256 --csv stress.csv` to measure frame time, animation time, and mesh build time on your machine. Repeat with `--direct` to compare. The mesh build timer excludes render-world uploads, so compare `frame_ms` too.
 
 ## Version compatibility
 

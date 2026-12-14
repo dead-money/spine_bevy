@@ -84,8 +84,7 @@
 //!    parallel over skeletons.
 //! 4. [`SpineSet::BuildMeshes`]: writes those commands into child mesh
 //!    entities with a [`SpineMaterial`] or [`SpineMaterial3d`], depending on
-//!    the render-mode marker. [`SpineDirect2d`] instead builds lightweight
-//!    children for culling and queues draws from shared GPU buffers.
+//!    the render-mode marker.
 //! 5. [`SpineSet::Events`]: forwards lifecycle and keyframe events as
 //!    [`SpineStateEvent`] and [`SpineKeyframeEvent`] messages.
 //!

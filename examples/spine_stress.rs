@@ -15,9 +15,9 @@
 //! - `--anim <name>`: animation to play (default `run`, falling back to the
 //!   rig's first animation).
 //! - `--count <N>`: initial skeleton count (default 1).
-//! - `--direct`: draw with `SpineDirect2d` instead of `Mesh2d`.
-//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms` row per
-//!   frame. Values are the smoothed diagnostics.
+//! - `--direct`: stream 2D command geometry with `SpineDirect2d`.
+//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms,frame_ms` row
+//!   per frame. Only `frame_ms` is unsmoothed.
 //! - `--width <w>` / `--height <h>`: window resolution; needs both.
 //! - `--assets <path>` / `SPINE_EXAMPLES_DIR`: asset root, as in
 //!   `spine_browser`.
@@ -73,16 +73,15 @@ fn parse_cli() -> Cli {
     let mut cli = Cli::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--direct" {
-            cli.direct = true;
-            continue;
-        }
         let (key, value) = if let Some((k, v)) = a.split_once('=') {
             (k.to_string(), Some(v.to_string()))
+        } else if a == "--direct" {
+            (a, None)
         } else {
             (a, args.next())
         };
         match key.as_str() {
+            "--direct" => cli.direct = true,
             "--assets" => cli.assets = value.map(PathBuf::from),
             "--rig" => cli.rig = value,
             "--anim" => cli.anim = value,
@@ -191,7 +190,7 @@ fn main() -> ExitCode {
             .write(true)
             .open(p)
             .expect("open --csv path");
-        writeln!(file, "frame,count,fps,tick_ms,build_ms").unwrap();
+        writeln!(file, "frame,count,fps,tick_ms,build_ms,frame_ms").unwrap();
         CsvWriter { file, frame: 0 }
     });
 
@@ -549,6 +548,7 @@ fn update_hud(
 
 fn write_csv_row(
     mut writer: ResMut<CsvWriter>,
+    time: Res<Time<Real>>,
     state: Res<StressState>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
@@ -569,7 +569,8 @@ fn write_csv_row(
         .unwrap_or(0.0);
     let _ = writeln!(
         writer.file,
-        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3}",
+        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3},{:.3}",
+        time.delta_secs_f64() * 1000.0,
     );
 }
 
