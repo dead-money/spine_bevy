@@ -4,6 +4,10 @@
 
 use std::sync::Arc;
 
+use bevy::camera::{
+    primitives::Aabb,
+    visibility::{NoCpuCulling, NoFrustumCulling, RenderLayers, VisibilityRange},
+};
 use bevy::prelude::*;
 
 use spine_runtime::animation::{
@@ -13,7 +17,9 @@ use spine_runtime::render::SkeletonRenderer;
 use spine_runtime::skeleton::{Physics, Skeleton};
 
 use crate::asset::SpineSkeletonAsset;
-use crate::components::{SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState};
+use crate::components::{
+    SpinePoseCache, SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState,
+};
 
 /// The plugin's system sets, chained in this order in `Update`.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,35 +113,108 @@ pub fn ensure_spine_render_marker(
     }
 }
 
+// Event-only advancement discards rotation history and doesn't apply the
+// terminal zero-weight pose. Never defer a mix, transition or finite end.
+fn can_defer(state: &SpineSkeletonState) -> bool {
+    let anim = &state.animation_state;
+    if anim.tracks().len() != 1 || !state.skeleton.data().constraints.is_empty() {
+        return false;
+    }
+    let Some(track) = anim.track(0).and_then(|id| anim.entry(id)) else {
+        return false;
+    };
+    track.alpha == 1.0
+        && track.delay <= 0.0
+        && track.track_end == f32::MAX
+        && track.mixing_from.is_none()
+        && track.next.is_none()
+        && !track.additive
+        && !track.is_empty_animation()
+}
+
 /// Advances each unpaused, initialized skeleton by `delta_secs * time_scale`:
 /// updates and applies its [`AnimationState`], collects keyframe events,
 /// updates world transforms with the component's [`Physics`] mode, and
-/// renders into its [`SkeletonRenderer`]. Runs in parallel over skeletons.
+/// renders into its [`SkeletonRenderer`]. [`SpinePoseCache`] skips redundant
+/// pose and mesh updates. Runs in parallel over skeletons.
+#[allow(clippy::type_complexity)]
 pub fn tick_spine_skeletons(
     time: Res<Time>,
-    mut query: Query<&mut SpineSkeleton, With<SpineInitialized>>,
+    mut query: Query<
+        (
+            &mut SpineSkeleton,
+            &SpinePoseCache,
+            Ref<Visibility>,
+            Entity,
+            Has<SpineRender3d>,
+        ),
+        With<SpineInitialized>,
+    >,
+    culling: Query<
+        (&ViewVisibility, Option<&RenderLayers>, Has<Aabb>),
+        (
+            Without<VisibilityRange>,
+            Without<NoCpuCulling>,
+            Without<NoFrustumCulling>,
+        ),
+    >,
 ) {
     let base_dt = time.delta_secs();
-    query.par_iter_mut().for_each(|mut sk| {
-        if sk.paused {
-            return;
-        }
-        let scale = sk.time_scale;
-        let physics = sk.physics;
-        let Some(state) = sk.state.as_mut() else {
-            return;
-        };
-
-        let dt = base_dt * scale;
-        state.animation_state.update(dt);
-        state.events.clear();
-        state
-            .animation_state
-            .apply(&mut state.skeleton, &mut state.events);
-        state.skeleton.update(dt);
-        state.skeleton.update_world_transform(physics);
-        let _ = state.renderer.render(&state.skeleton);
-    });
+    query
+        .par_iter_mut()
+        .for_each(|(mut sk, cache, visibility, entity, is_3d)| {
+            if sk.paused {
+                return;
+            }
+            let physics = sk.physics;
+            let dt = base_dt * sk.time_scale;
+            let idle = sk.time_scale == 0.0 || *visibility == Visibility::Hidden;
+            let edited = sk.is_changed() || visibility.is_changed();
+            let Some(state) = sk.bypass_change_detection().state.as_mut() else {
+                return;
+            };
+            let drawn = if is_3d {
+                !state.materials_3d.is_empty()
+            } else {
+                !state.materials.is_empty()
+            };
+            // Only the root box covers the whole animation. Its visibility
+            // says nothing about a mesh drawn on a different camera layer.
+            let offscreen = || {
+                let Ok((visible, layers, true)) = culling.get(entity) else {
+                    return false;
+                };
+                !visible.get()
+                    && state.children.iter().all(|&child| {
+                        culling.get(child).is_ok_and(|(view, child_layers, _)| {
+                            !view.get()
+                                && child_layers.unwrap_or_default() == layers.unwrap_or_default()
+                        })
+                    })
+            };
+            let reuse = !edited
+                && drawn
+                && match cache {
+                    SpinePoseCache::Disabled => false,
+                    SpinePoseCache::HiddenAndFrozen => idle,
+                    SpinePoseCache::Offscreen => idle || offscreen(),
+                }
+                && can_defer(state);
+            state.animation_state.update(dt);
+            state.events.clear();
+            if reuse {
+                state.animation_state.apply_events(&mut state.events);
+                state.skeleton.update(dt);
+                return;
+            }
+            state
+                .animation_state
+                .apply(&mut state.skeleton, &mut state.events);
+            state.skeleton.update(dt);
+            state.skeleton.update_world_transform(physics);
+            let _ = state.renderer.render(&state.skeleton);
+            sk.set_changed();
+        });
 }
 
 /// A track-entry lifecycle event, or a keyframe event wrapped as
@@ -167,7 +246,8 @@ pub fn drain_spine_events(
     mut keyframe_writer: MessageWriter<SpineKeyframeEvent>,
 ) {
     for (entity, mut sk) in &mut query {
-        let Some(state) = sk.state.as_mut() else {
+        // Draining messages isn't a pose edit.
+        let Some(state) = sk.bypass_change_detection().state.as_mut() else {
             continue;
         };
         state.animation_state.drain_events_into(&mut pending);

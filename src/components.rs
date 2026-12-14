@@ -26,11 +26,28 @@ pub struct SpineRender2d;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct SpineRender3d;
 
+/// Controls when [`SpineSkeleton`] can reuse its last pose and meshes.
+///
+/// Hidden animations still advance and send events. Their bone positions and
+/// render commands can stay at the last pose until the skeleton is revealed.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SpinePoseCache {
+    /// Evaluate every unpaused frame. Use this when gameplay reads hidden bones.
+    Disabled,
+    /// Reuse a pose only while playback is frozen or the rig is explicitly hidden.
+    #[default]
+    HiddenAndFrozen,
+    /// Also reuse the pose when Bevy culled the rig's full animation bounds
+    /// last frame. Supply an [`Aabb`](bevy::camera::primitives::Aabb) covering
+    /// every pose on the skeleton entity and use Bevy's visibility systems.
+    Offscreen,
+}
+
 /// One Spine skeleton instance. Holds the asset handle and, once the asset
 /// has loaded, its runtime state ([`Skeleton`], [`AnimationState`],
 /// [`SkeletonRenderer`]).
 #[derive(Component)]
-#[require(Transform, Visibility)]
+#[require(Transform, Visibility, SpinePoseCache)]
 pub struct SpineSkeleton {
     /// Strong handle; keeps the asset loaded while the component exists.
     /// Replacing it after init keeps the old runtime state; spawn a new
@@ -39,8 +56,8 @@ pub struct SpineSkeleton {
     /// `None` until [`crate::systems::initialize_spine_skeletons`] runs after
     /// the asset loads.
     pub state: Option<SpineSkeletonState>,
-    /// Multiplies `Time::delta_secs` for animation and physics. 0 freezes
-    /// time but keeps applying and rendering the pose.
+    /// Multiplies `Time::delta_secs` for animation and physics. Zero freezes
+    /// time but still applies edits. See [`SpinePoseCache`].
     pub time_scale: f32,
     /// Passed to [`Skeleton::update_world_transform`] each tick.
     pub physics: Physics,

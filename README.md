@@ -88,6 +88,27 @@ fn jump_on_space(keys: Res<ButtonInput<KeyCode>>, mut skeletons: Query<&mut Spin
 - Set `paused` to keep the last drawn pose without updating meshes. Set `time_scale` to zero to freeze playback while still applying pose changes. Use `physics` to choose how physics constraints update.
 - For anything else, such as queuing animations or blending tracks, `animation_state_mut()` and `skeleton_mut()` give you the `spine_runtime` objects directly.
 
+By default, a skeleton reuses its pose and meshes when `time_scale` is zero
+or you set `Visibility::Hidden`. This applies to rigs with one uninterrupted
+track at full weight and no constraints. Revealing the rig, seeking, editing
+`SpineSkeleton` or switching render modes forces a fresh pose.
+
+Hidden animations still advance and send events. If gameplay reads the bones
+while the rig is hidden, disable caching on that entity:
+
+```rust
+commands.spawn((SpineSkeleton::new(handle), SpinePoseCache::Disabled));
+```
+
+Set the component back to `SpinePoseCache::HiddenAndFrozen` to restore the default.
+
+For offscreen culling, use `SpinePoseCache::Offscreen` and put an `Aabb` on the
+skeleton entity that covers every pose in local space. The plugin checks Bevy's
+visibility for that box from the previous frame. A returning rig may show the
+cached pose for one frame. The plugin keeps playing if the box is missing, the
+mesh and skeleton use different render layers, or either has a visibility range
+or opts out of frustum or CPU culling.
+
 To change something on the frame it should take effect, order your system `.before(SpineSet::Tick)`.
 
 ### Events

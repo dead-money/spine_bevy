@@ -117,7 +117,8 @@ pub use asset::{
     SpineSkeletonLoader, SpineSkeletonLoaderError, SpineSkeletonLoaderSettings,
 };
 pub use components::{
-    PendingAnimation, SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState,
+    PendingAnimation, SpinePoseCache, SpineRender2d, SpineRender3d, SpineSkeleton,
+    SpineSkeletonState,
 };
 pub use material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d, SpineMaterialKey};
 pub use mesh::{build_spine_meshes, build_spine_meshes_3d};
@@ -144,6 +145,14 @@ impl Plugin for SpinePlugin {
             .add_plugins(MaterialPlugin::<SpineMaterial3d>::default())
             .add_message::<SpineStateEvent>()
             .add_message::<SpineKeyframeEvent>()
+            .add_systems(
+                PostUpdate,
+                mesh::refresh_draw_depth
+                    .after(TransformSystems::Propagate)
+                    .before(
+                        bevy::sprite_render::check_entities_needing_specialization::<SpineMaterial>,
+                    ),
+            )
             .configure_sets(
                 Update,
                 (

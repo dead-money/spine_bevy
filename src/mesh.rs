@@ -19,6 +19,23 @@ use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
 const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 
+#[derive(Component, Default)]
+pub(crate) struct DrawDepth(f32);
+
+// Bevy 0.20 retains the old transparent sort key when only the transform
+// changes. Requeue a moved mesh without rewriting its cached geometry.
+pub(crate) fn refresh_draw_depth(
+    mut draws: Query<(&GlobalTransform, &mut DrawDepth, &mut Mesh2d), Changed<GlobalTransform>>,
+) {
+    for (transform, mut depth, mut mesh) in &mut draws {
+        let z = transform.translation().z;
+        if depth.0 != z {
+            depth.0 = z;
+            mesh.set_changed();
+        }
+    }
+}
+
 /// Writes each [`SpineRender2d`] skeleton's render commands into one child
 /// `Mesh2d` + [`SpineMaterial`] per command. Children are spawned only when
 /// the command count grows; extras are hidden. Skips paused skeletons and
@@ -88,7 +105,7 @@ impl DrawMaterial for SpineMaterial {
     }
 
     fn child(mesh: Handle<Mesh>, material: Handle<Self>) -> impl Bundle {
-        (Mesh2d(mesh), MeshMaterial2d(material))
+        (Mesh2d(mesh), MeshMaterial2d(material), DrawDepth::default())
     }
 }
 
@@ -120,7 +137,9 @@ fn build_meshes<M: DrawMaterial>(
     mut child_vis: Query<&mut Visibility>,
 ) {
     for (parent, mut sk) in &mut query {
-        if sk.paused {
+        // Tick marks fresh poses changed. Updating handles here must not
+        // invalidate the cache on the next tick.
+        if sk.paused || !sk.is_changed() {
             continue;
         }
         let Some(skel_asset) = skeleton_assets.get(&sk.asset) else {
@@ -129,7 +148,7 @@ fn build_meshes<M: DrawMaterial>(
         let Some(atlas) = atlases.get(&skel_asset.atlas) else {
             continue;
         };
-        let Some(state) = sk.state.as_mut() else {
+        let Some(state) = sk.bypass_change_detection().state.as_mut() else {
             continue;
         };
 
