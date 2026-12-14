@@ -135,15 +135,15 @@ fn can_defer(state: &SpineSkeletonState) -> bool {
 /// Advances each unpaused, initialized skeleton by `delta_secs * time_scale`:
 /// updates and applies its [`AnimationState`], collects keyframe events,
 /// updates world transforms with the component's [`Physics`] mode, and
-/// renders into its [`SkeletonRenderer`]. See [`SpinePoseCache`] for optional
-/// pose deferral. Runs in parallel over skeletons.
+/// renders into its [`SkeletonRenderer`]. [`SpinePoseCache`] skips redundant
+/// pose and mesh updates. Runs in parallel over skeletons.
 #[allow(clippy::type_complexity)]
 pub fn tick_spine_skeletons(
     time: Res<Time>,
     mut query: Query<
         (
             &mut SpineSkeleton,
-            Option<&SpinePoseCache>,
+            &SpinePoseCache,
             Ref<Visibility>,
             Entity,
             Has<SpineRender3d>,
@@ -192,10 +192,13 @@ pub fn tick_spine_skeletons(
                         })
                     })
             };
-            let reuse = cache.is_some()
-                && !edited
+            let reuse = !edited
                 && drawn
-                && (idle || (cache == Some(&SpinePoseCache::Offscreen) && offscreen()))
+                && match cache {
+                    SpinePoseCache::Disabled => false,
+                    SpinePoseCache::HiddenAndFrozen => idle,
+                    SpinePoseCache::Offscreen => idle || offscreen(),
+                }
                 && can_defer(state);
             state.animation_state.update(dt);
             state.events.clear();

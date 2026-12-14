@@ -17,7 +17,7 @@
 //! - `--count <N>`: initial skeleton count (default 1).
 //! - `--frozen`: set `time_scale` to zero (unlike `paused`, this still ticks).
 //! - `--hidden`: hide the grid without stopping playback.
-//! - `--pose-cache`: add `SpinePoseCache`. Use an unconstrained rig such as
+//! - `--no-pose-cache`: disable the default cache. Use an unconstrained rig such as
 //!   `spineboy-ess` to measure pose reuse.
 //! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms,frame_ms` row
 //!   per frame. Only `frame_ms` is unsmoothed.
@@ -64,7 +64,7 @@ fn grid_root_of(count: usize) -> usize {
 struct Cli {
     frozen: bool,
     hidden: bool,
-    pose_cache: bool,
+    no_pose_cache: bool,
     assets: Option<PathBuf>,
     rig: Option<String>,
     anim: Option<String>,
@@ -85,7 +85,7 @@ fn parse_cli() -> Cli {
         match key {
             "--frozen" => cli.frozen = true,
             "--hidden" => cli.hidden = true,
-            "--pose-cache" => cli.pose_cache = true,
+            "--no-pose-cache" => cli.no_pose_cache = true,
             "--assets" => cli.assets = value().map(PathBuf::from),
             "--rig" => cli.rig = value(),
             "--anim" => cli.anim = value(),
@@ -103,7 +103,7 @@ fn parse_cli() -> Cli {
 struct StressConfig {
     frozen: bool,
     hidden: bool,
-    pose_cache: bool,
+    no_pose_cache: bool,
     rig: RigEntry,
     anim_override: Option<String>,
     initial_count: usize,
@@ -215,7 +215,7 @@ fn main() -> ExitCode {
     .insert_resource(StressConfig {
         frozen: cli.frozen,
         hidden: cli.hidden,
-        pose_cache: cli.pose_cache,
+        no_pose_cache: cli.no_pose_cache,
         rig,
         anim_override: cli.anim.or_else(|| Some("run".to_string())),
         initial_count,
@@ -453,8 +453,8 @@ fn spawn_one(
     if cfg.hidden {
         entity.insert(Visibility::Hidden);
     }
-    if cfg.pose_cache {
-        entity.insert(spine_bevy::SpinePoseCache::default());
+    if cfg.no_pose_cache {
+        entity.insert(spine_bevy::SpinePoseCache::Disabled);
     }
     state.spawned.push(entity.id());
 }

@@ -1,8 +1,8 @@
 //! Exercise both render paths with a real, single-quad skeleton and no GPU.
 use bevy::{asset::AssetPlugin, mesh::MeshPlugin, prelude::*};
 use spine_bevy::{
-    SpineAtlasAsset, SpineMaterial, SpineMaterial3d, SpinePlugin, SpineRender3d, SpineSkeleton,
-    SpineSkeletonAsset, SpineSkeletonState, SpineStateEvent,
+    SpineAtlasAsset, SpineMaterial, SpineMaterial3d, SpinePlugin, SpinePoseCache, SpineRender3d,
+    SpineSkeleton, SpineSkeletonAsset, SpineSkeletonState, SpineStateEvent,
 };
 use spine_runtime::{
     atlas::Atlas,
@@ -51,12 +51,11 @@ fn rig() -> (App, Entity) {
     (app, entity)
 }
 
-fn animated_rig(cache: spine_bevy::SpinePoseCache) -> (App, Entity) {
+fn animated_rig() -> (App, Entity) {
     let (mut app, entity) = rig();
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
         std::time::Duration::from_millis(250),
     ));
-    app.world_mut().entity_mut(entity).insert(cache);
     app.world_mut()
         .get_mut::<SpineSkeleton>(entity)
         .unwrap()
@@ -66,7 +65,7 @@ fn animated_rig(cache: spine_bevy::SpinePoseCache) -> (App, Entity) {
 
 #[test]
 fn hidden_pose_keeps_events_and_catches_up_on_reveal() {
-    let (mut app, entity) = animated_rig(default());
+    let (mut app, entity) = animated_rig();
     app.world_mut()
         .entity_mut(entity)
         .insert(Visibility::Hidden);
@@ -97,8 +96,32 @@ fn hidden_pose_keeps_events_and_catches_up_on_reveal() {
 }
 
 #[test]
+fn disabling_the_cache_refreshes_hidden_bones_without_restarting_playback() {
+    let (mut app, entity) = animated_rig();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Visibility::Hidden);
+    app.update();
+    app.update();
+    let x = |app: &App| state(app, entity).skeleton.bones[0].applied().world_x;
+    assert_eq!(x(&app), 0.);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(SpinePoseCache::Disabled);
+    app.update();
+    assert_eq!(x(&app), 50.);
+    app.update();
+    assert_eq!(x(&app), 75.);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(SpinePoseCache::default());
+    app.update();
+    assert_eq!(x(&app), 75.);
+}
+
+#[test]
 fn finite_track_applies_its_terminal_pose_while_hidden() {
-    let (mut app, entity) = animated_rig(default());
+    let (mut app, entity) = animated_rig();
     app.world_mut()
         .entity_mut(entity)
         .insert(Visibility::Hidden);
@@ -118,7 +141,7 @@ fn finite_track_applies_its_terminal_pose_while_hidden() {
 
 #[test]
 fn frozen_pose_reuses_mesh_until_edited_or_switched_to_3d() {
-    let (mut app, entity) = animated_rig(default());
+    let (mut app, entity) = animated_rig();
     app.world_mut()
         .get_mut::<SpineSkeleton>(entity)
         .unwrap()
@@ -147,8 +170,9 @@ fn frozen_pose_reuses_mesh_until_edited_or_switched_to_3d() {
 fn culled_parent_does_not_freeze_a_mesh_on_another_layer() {
     use bevy::camera::{primitives::Aabb, visibility::RenderLayers};
 
-    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::Offscreen);
+    let (mut app, entity) = animated_rig();
     app.world_mut().entity_mut(entity).insert((
+        SpinePoseCache::Offscreen,
         Aabb::from_min_max(Vec3::splat(-4.), Vec3::new(104., 4., 4.)),
         ViewVisibility::HIDDEN,
     ));
@@ -171,7 +195,10 @@ fn culled_parent_does_not_freeze_a_mesh_on_another_layer() {
 fn offscreen_pose_uses_the_whole_loop_not_the_last_mesh() {
     use bevy::camera::primitives::Aabb;
 
-    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::Offscreen);
+    let (mut app, entity) = animated_rig();
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(SpinePoseCache::Offscreen);
     app.update();
     let child = state(&app, entity).children[0];
     app.world_mut()
