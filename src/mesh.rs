@@ -19,6 +19,23 @@ use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3
 /// 2D, by camera distance in 3D) keep the runtime's back-to-front order.
 const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 
+#[derive(Component, Default)]
+pub(crate) struct DrawDepth(f32);
+
+// Bevy 0.20 retains the old transparent sort key when only the transform
+// changes. Requeue a moved mesh without rewriting its cached geometry.
+pub(crate) fn refresh_draw_depth(
+    mut draws: Query<(&GlobalTransform, &mut DrawDepth, &mut Mesh2d), Changed<GlobalTransform>>,
+) {
+    for (transform, mut depth, mut mesh) in &mut draws {
+        let z = transform.translation().z;
+        if depth.0 != z {
+            depth.0 = z;
+            mesh.set_changed();
+        }
+    }
+}
+
 /// Writes each [`SpineRender2d`] skeleton's render commands into one child
 /// `Mesh2d` + [`SpineMaterial`] per command. Children are spawned only when
 /// the command count grows; extras are hidden. Skips paused skeletons and
@@ -88,7 +105,7 @@ impl DrawMaterial for SpineMaterial {
     }
 
     fn child(mesh: Handle<Mesh>, material: Handle<Self>) -> impl Bundle {
-        (Mesh2d(mesh), MeshMaterial2d(material))
+        (Mesh2d(mesh), MeshMaterial2d(material), DrawDepth::default())
     }
 }
 

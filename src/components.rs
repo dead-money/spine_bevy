@@ -30,21 +30,15 @@ pub struct SpineRender3d;
 ///
 /// Clocks and events still advance. Bone positions and render commands may be
 /// stale while hidden. Omit this on rigs whose pose drives gameplay.
-#[derive(Component, Default)]
-pub struct SpinePoseCache {
-    pub(crate) offscreen_frames: Option<u8>,
-}
-
-impl SpinePoseCache {
-    /// Also defer poses when none of the last frame's meshes were visible to
-    /// a camera. Recheck every 60 frames so motion can bring the rig back
-    /// into view. Requires Bevy's visibility systems.
-    #[must_use]
-    pub fn with_offscreen_culling() -> Self {
-        Self {
-            offscreen_frames: Some(0),
-        }
-    }
+#[derive(Component, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SpinePoseCache {
+    /// Reuse a pose only while playback is frozen or the rig is explicitly hidden.
+    #[default]
+    HiddenAndFrozen,
+    /// Also reuse the pose when Bevy culled the rig's full animation bounds
+    /// last frame. Supply an [`Aabb`](bevy::camera::primitives::Aabb) covering
+    /// every pose on the skeleton entity and use Bevy's visibility systems.
+    Offscreen,
 }
 
 /// One Spine skeleton instance. Holds the asset handle and, once the asset

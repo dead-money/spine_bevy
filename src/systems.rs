@@ -139,52 +139,39 @@ pub fn tick_spine_skeletons(
     mut query: Query<
         (
             &mut SpineSkeleton,
-            Option<&mut SpinePoseCache>,
+            Option<&SpinePoseCache>,
             Ref<Visibility>,
+            Option<(&ViewVisibility, &bevy::camera::primitives::Aabb)>,
             Has<SpineRender3d>,
         ),
         With<SpineInitialized>,
     >,
-    views: Query<&ViewVisibility>,
 ) {
     let base_dt = time.delta_secs();
     query
         .par_iter_mut()
-        .for_each(|(mut sk, cache, visibility, is_3d)| {
+        .for_each(|(mut sk, cache, visibility, bounds, is_3d)| {
             if sk.paused {
                 return;
             }
             let physics = sk.physics;
             let dt = base_dt * sk.time_scale;
-            let idle = sk.time_scale == 0.0 || *visibility == Visibility::Hidden;
+            // A child mesh only covers the current pose. Culling from it can
+            // hide a looping rig forever, even as the animation moves on screen.
+            let idle = sk.time_scale == 0.0
+                || *visibility == Visibility::Hidden
+                || (cache == Some(&SpinePoseCache::Offscreen)
+                    && bounds.is_some_and(|(visible, _)| !visible.get()));
             let edited = sk.is_changed() || visibility.is_changed();
             let Some(state) = sk.bypass_change_detection().state.as_mut() else {
                 return;
             };
-            let reuse = cache.is_some_and(|mut cache| {
-                // Visible playback skips track inspection and child lookups.
-                if !idle && cache.offscreen_frames.is_none() {
-                    return false;
-                }
-                let first_draw = if is_3d {
-                    state.materials_3d.is_empty()
-                } else {
-                    state.materials.is_empty()
-                };
-                if edited || first_draw || !can_defer(state) {
-                    return false;
-                }
-                idle || cache.offscreen_frames.as_mut().is_some_and(|frames| {
-                    // Motion within a culled rig can bring it back into view.
-                    let skip = *frames < 59
-                        && state
-                            .children
-                            .iter()
-                            .all(|&child| views.get(child).is_ok_and(|v| !v.get()));
-                    *frames = if skip { *frames + 1 } else { 0 };
-                    skip
-                })
-            });
+            let drawn = if is_3d {
+                !state.materials_3d.is_empty()
+            } else {
+                !state.materials.is_empty()
+            };
+            let reuse = idle && cache.is_some() && !edited && drawn && can_defer(state);
             state.animation_state.update(dt);
             state.events.clear();
             if reuse {

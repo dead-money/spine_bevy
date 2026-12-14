@@ -97,10 +97,10 @@ render mode forces a fresh pose.
 Hidden rigs still advance and send events, but their bones and meshes stay at
 the last pose. Leave the cache off if gameplay reads those bone positions.
 
-`SpinePoseCache::with_offscreen_culling()` also checks the previous frame's mesh
-visibility. A returning rig may display the cached pose for one frame. The plugin
-refreshes offscreen geometry every 60 frames so motion within the animation can
-bring a rig back into view.
+For offscreen culling, use `SpinePoseCache::Offscreen` and put an `Aabb` on the
+skeleton entity that covers every pose in local space. The plugin checks Bevy's
+visibility for that box from the previous frame. A returning rig may show the
+cached pose for one frame. Without a box, only hidden or frozen rigs reuse poses.
 
 To change something on the frame it should take effect, order your system `.before(SpineSet::Tick)`.
 

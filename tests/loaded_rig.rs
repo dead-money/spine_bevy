@@ -144,23 +144,39 @@ fn frozen_pose_reuses_mesh_until_edited_or_switched_to_3d() {
 }
 
 #[test]
-fn offscreen_pose_refreshes_bounds_periodically() {
-    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::with_offscreen_culling());
+fn offscreen_pose_uses_the_whole_loop_not_the_last_mesh() {
+    use bevy::camera::primitives::Aabb;
+
+    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::Offscreen);
     app.update();
     let child = state(&app, entity).children[0];
     app.world_mut()
         .entity_mut(child)
         .insert(ViewVisibility::HIDDEN);
-    for _ in 0..59 {
+    // At x=0 the quad misses a viewport around x=50. Without full bounds
+    // we must keep evaluating the loop even though the child was culled.
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 25.);
+    app.world_mut().entity_mut(entity).insert((
+        Aabb::from_min_max(Vec3::splat(-4.), Vec3::new(104., 4., 4.)),
+        ViewVisibility::VISIBLE,
+    ));
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 50.);
+    assert_eq!(modifications::<Mesh>(&mut app), 2);
+
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(ViewVisibility::HIDDEN);
+    for _ in 0..60 {
         app.update();
         assert_eq!(modifications::<Mesh>(&mut app), 0);
     }
-    app.update();
-    assert_eq!(modifications::<Mesh>(&mut app), 1);
     app.world_mut()
-        .entity_mut(child)
+        .entity_mut(entity)
         .insert(ViewVisibility::VISIBLE);
     app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 75.);
     assert_eq!(modifications::<Mesh>(&mut app), 1);
 }
 
