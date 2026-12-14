@@ -15,8 +15,12 @@
 //! - `--anim <name>`: animation to play (default `run`, falling back to the
 //!   rig's first animation).
 //! - `--count <N>`: initial skeleton count (default 1).
-//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms` row per
-//!   frame. Values are the smoothed diagnostics.
+//! - `--frozen`: set `time_scale` to zero (unlike `paused`, this still ticks).
+//! - `--hidden`: hide the grid without stopping playback.
+//! - `--pose-cache`: add `SpinePoseCache`. Use an unconstrained rig such as
+//!   `spineboy-ess` to measure pose reuse.
+//! - `--csv <path>`: write a `frame,count,fps,tick_ms,build_ms,frame_ms` row
+//!   per frame. Only `frame_ms` is unsmoothed.
 //! - `--width <w>` / `--height <h>`: window resolution; needs both.
 //! - `--assets <path>` / `SPINE_EXAMPLES_DIR`: asset root, as in
 //!   `spine_browser`.
@@ -58,6 +62,9 @@ fn grid_root_of(count: usize) -> usize {
 
 #[derive(Default, Debug, Clone)]
 struct Cli {
+    frozen: bool,
+    hidden: bool,
+    pose_cache: bool,
     assets: Option<PathBuf>,
     rig: Option<String>,
     anim: Option<String>,
@@ -73,10 +80,15 @@ fn parse_cli() -> Cli {
     while let Some(a) = args.next() {
         let (key, value) = if let Some((k, v)) = a.split_once('=') {
             (k.to_string(), Some(v.to_string()))
+        } else if matches!(a.as_str(), "--frozen" | "--hidden" | "--pose-cache") {
+            (a, None)
         } else {
             (a, args.next())
         };
         match key.as_str() {
+            "--frozen" => cli.frozen = true,
+            "--hidden" => cli.hidden = true,
+            "--pose-cache" => cli.pose_cache = true,
             "--assets" => cli.assets = value.map(PathBuf::from),
             "--rig" => cli.rig = value,
             "--anim" => cli.anim = value,
@@ -92,6 +104,9 @@ fn parse_cli() -> Cli {
 
 #[derive(Resource)]
 struct StressConfig {
+    frozen: bool,
+    hidden: bool,
+    pose_cache: bool,
     rig: RigEntry,
     anim_override: Option<String>,
     initial_count: usize,
@@ -184,7 +199,7 @@ fn main() -> ExitCode {
             .write(true)
             .open(p)
             .expect("open --csv path");
-        writeln!(file, "frame,count,fps,tick_ms,build_ms").unwrap();
+        writeln!(file, "frame,count,fps,tick_ms,build_ms,frame_ms").unwrap();
         CsvWriter { file, frame: 0 }
     });
 
@@ -201,6 +216,9 @@ fn main() -> ExitCode {
     .add_plugins(SpinePlugin)
     .add_plugins(FrameTimeDiagnosticsPlugin::default())
     .insert_resource(StressConfig {
+        frozen: cli.frozen,
+        hidden: cli.hidden,
+        pose_cache: cli.pose_cache,
         rig,
         anim_override: cli.anim.or_else(|| Some("run".to_string())),
         initial_count,
@@ -420,6 +438,9 @@ fn spawn_one(
         })
         .load(cfg.rig.skel_relpath.clone());
     let mut sk = SpineSkeleton::new(handle);
+    if cfg.frozen {
+        sk.time_scale = 0.0;
+    }
     sk.physics = Physics::Update;
     if let Some(name) = &cfg.anim_override {
         sk = sk.with_initial_animation(0, name.clone(), true);
@@ -434,6 +455,14 @@ fn spawn_one(
             NeedsTimeOffset(offset),
         ))
         .id();
+    if cfg.hidden {
+        commands.entity(entity).insert(Visibility::Hidden);
+    }
+    if cfg.pose_cache {
+        commands
+            .entity(entity)
+            .insert(spine_bevy::SpinePoseCache::default());
+    }
     state.spawned.push(entity);
 }
 
@@ -538,6 +567,7 @@ fn update_hud(
 
 fn write_csv_row(
     mut writer: ResMut<CsvWriter>,
+    time: Res<Time<Real>>,
     state: Res<StressState>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
@@ -558,7 +588,8 @@ fn write_csv_row(
         .unwrap_or(0.0);
     let _ = writeln!(
         writer.file,
-        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3}",
+        "{frame},{count},{fps:.2},{tick_ms:.3},{build_ms:.3},{:.3}",
+        time.delta_secs_f64() * 1000.0,
     );
 }
 
