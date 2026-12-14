@@ -12,7 +12,9 @@ use bevy::sprite_render::MeshMaterial2d;
 use spine_runtime::render::RenderCommand;
 
 use crate::asset::SpineAtlasAsset;
-use crate::components::{SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState};
+use crate::components::{
+    SpinePoseCache, SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState,
+};
 use crate::material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d};
 
 /// Local Z step per render command, so the transparent phases (sorted by z in
@@ -26,7 +28,10 @@ const Z_OFFSET_PER_COMMAND: f32 = 0.001;
 #[allow(clippy::type_complexity)]
 pub fn build_spine_meshes(
     commands: Commands,
-    query: Query<(Entity, &mut SpineSkeleton), (With<SpineRender2d>, Without<SpineRender3d>)>,
+    query: Query<
+        (Entity, &mut SpineSkeleton, Option<&SpinePoseCache>),
+        (With<SpineRender2d>, Without<SpineRender3d>),
+    >,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     meshes: ResMut<Assets<Mesh>>,
@@ -49,7 +54,7 @@ pub fn build_spine_meshes(
 /// local space.
 pub fn build_spine_meshes_3d(
     commands: Commands,
-    query: Query<(Entity, &mut SpineSkeleton), With<SpineRender3d>>,
+    query: Query<(Entity, &mut SpineSkeleton, Option<&SpinePoseCache>), With<SpineRender3d>>,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     meshes: ResMut<Assets<Mesh>>,
@@ -112,15 +117,18 @@ impl DrawMaterial for SpineMaterial3d {
 
 fn build_meshes<M: DrawMaterial>(
     mut commands: Commands,
-    mut query: Query<(Entity, &mut SpineSkeleton), impl bevy::ecs::query::QueryFilter>,
+    mut query: Query<
+        (Entity, &mut SpineSkeleton, Option<&SpinePoseCache>),
+        impl bevy::ecs::query::QueryFilter,
+    >,
     atlases: Res<Assets<SpineAtlasAsset>>,
     skeleton_assets: Res<Assets<crate::asset::SpineSkeletonAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<M>>,
     mut child_vis: Query<&mut Visibility>,
 ) {
-    for (parent, mut sk) in &mut query {
-        if sk.paused {
+    for (parent, mut sk, cache) in &mut query {
+        if sk.paused || cache.is_some_and(|c| c.reuse) {
             continue;
         }
         let Some(skel_asset) = skeleton_assets.get(&sk.asset) else {
@@ -129,7 +137,8 @@ fn build_meshes<M: DrawMaterial>(
         let Some(atlas) = atlases.get(&skel_asset.atlas) else {
             continue;
         };
-        let Some(state) = sk.state.as_mut() else {
+        // Updating child handles must not invalidate next tick's pose.
+        let Some(state) = sk.bypass_change_detection().state.as_mut() else {
             continue;
         };
 

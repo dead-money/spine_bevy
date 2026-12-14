@@ -117,7 +117,8 @@ pub use asset::{
     SpineSkeletonLoader, SpineSkeletonLoaderError, SpineSkeletonLoaderSettings,
 };
 pub use components::{
-    PendingAnimation, SpineRender2d, SpineRender3d, SpineSkeleton, SpineSkeletonState,
+    PendingAnimation, SpinePoseCache, SpineRender2d, SpineRender3d, SpineSkeleton,
+    SpineSkeletonState,
 };
 pub use material::{SpineBlendMode, SpineColors, SpineMaterial, SpineMaterial3d, SpineMaterialKey};
 pub use mesh::{build_spine_meshes, build_spine_meshes_3d};

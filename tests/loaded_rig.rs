@@ -26,7 +26,11 @@ fn rig() -> (App, Entity) {
         "bones": [{"name":"root"}],
         "slots": [{"name":"slot","bone":"root","attachment":"quad"}],
         "skins": [{"name":"default","attachments":{"slot":{"quad":{"width":8,"height":8}}}}],
-        "animations": {"idle": {}}
+        "events": {"step": {}},
+        "animations": {"idle": {}, "move": {
+            "bones":{"root":{"translate":[{"x":0},{"time":1,"x":100}]}},
+            "events":[{"time":0.4,"name":"step"}]
+        }}
     }"#,
         )
         .unwrap();
@@ -45,6 +49,116 @@ fn rig() -> (App, Entity) {
         });
     let entity = world.spawn(SpineSkeleton::new(asset)).id();
     (app, entity)
+}
+
+fn animated_rig(cache: spine_bevy::SpinePoseCache) -> (App, Entity) {
+    let (mut app, entity) = rig();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(250),
+    ));
+    app.world_mut().entity_mut(entity).insert(cache);
+    app.world_mut()
+        .get_mut::<SpineSkeleton>(entity)
+        .unwrap()
+        .play(0, "move", true);
+    (app, entity)
+}
+
+#[test]
+fn hidden_pose_keeps_events_and_catches_up_on_reveal() {
+    let (mut app, entity) = animated_rig(default());
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Visibility::Hidden);
+    app.update();
+    let x = |app: &App| state(app, entity).skeleton.bones[0].applied().world_x;
+    assert_eq!(x(&app), 0.);
+    assert_eq!(state(&app, entity).children.len(), 1);
+    app.update();
+    app.update();
+    assert_eq!(x(&app), 0.);
+    assert_eq!(modifications::<Mesh>(&mut app), 0);
+    let events = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<Messages<spine_bevy::SpineKeyframeEvent>>()
+            .drain()
+            .count()
+    };
+    assert_eq!(events(&mut app), 1);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Visibility::Visible);
+    app.update();
+    assert_eq!(x(&app), 75.);
+    assert_eq!(events(&mut app), 0);
+}
+
+#[test]
+fn finite_track_applies_its_terminal_pose_while_hidden() {
+    let (mut app, entity) = animated_rig(default());
+    app.world_mut()
+        .entity_mut(entity)
+        .insert(Visibility::Hidden);
+    app.update();
+    {
+        let mut sk = app.world_mut().get_mut::<SpineSkeleton>(entity).unwrap();
+        let anim = sk.animation_state_mut().unwrap();
+        anim.entry_mut(anim.track(0).unwrap()).unwrap().track_end = 0.5;
+    }
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 25.);
+    app.update();
+    app.update();
+    assert!(state(&app, entity).animation_state.track(0).is_none());
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 0.);
+}
+
+#[test]
+fn frozen_pose_reuses_mesh_until_edited_or_switched_to_3d() {
+    let (mut app, entity) = animated_rig(default());
+    app.world_mut()
+        .get_mut::<SpineSkeleton>(entity)
+        .unwrap()
+        .time_scale = 0.;
+    app.update();
+    app.update();
+    assert_eq!(modifications::<Mesh>(&mut app), 0);
+    {
+        let mut sk = app.world_mut().get_mut::<SpineSkeleton>(entity).unwrap();
+        let anim = sk.animation_state_mut().unwrap();
+        anim.entry_mut(anim.track(0).unwrap()).unwrap().track_time = 0.5;
+    }
+    app.update();
+    assert_eq!(state(&app, entity).skeleton.bones[0].applied().world_x, 50.);
+    assert_eq!(modifications::<Mesh>(&mut app), 1);
+    app.world_mut().entity_mut(entity).insert(SpineRender3d);
+    app.update();
+    assert!(
+        app.world()
+            .get::<Mesh3d>(state(&app, entity).children[0])
+            .is_some()
+    );
+}
+
+#[test]
+fn offscreen_pose_refreshes_bounds_periodically() {
+    let (mut app, entity) = animated_rig(spine_bevy::SpinePoseCache::with_offscreen_culling());
+    app.update();
+    let child = state(&app, entity).children[0];
+    app.world_mut()
+        .entity_mut(child)
+        .insert(ViewVisibility::HIDDEN);
+    for _ in 0..59 {
+        app.update();
+        assert_eq!(modifications::<Mesh>(&mut app), 0);
+    }
+    app.update();
+    assert_eq!(modifications::<Mesh>(&mut app), 1);
+    app.world_mut()
+        .entity_mut(child)
+        .insert(ViewVisibility::VISIBLE);
+    app.update();
+    assert_eq!(modifications::<Mesh>(&mut app), 1);
 }
 
 fn state(app: &App, entity: Entity) -> &SpineSkeletonState {

@@ -88,6 +88,18 @@ fn jump_on_space(keys: Res<ButtonInput<KeyCode>>, mut skeletons: Query<&mut Spin
 - Set `paused` to keep the last drawn pose without updating meshes. Set `time_scale` to zero to freeze playback while still applying pose changes. Use `physics` to choose how physics constraints update.
 - For anything else, such as queuing animations or blending tracks, `animation_state_mut()` and `skeleton_mut()` give you the `spine_runtime` objects directly.
 
+For decorative rigs, add `SpinePoseCache::default()` to reuse the last mesh when
+`time_scale` is zero or the skeleton has `Visibility::Hidden`. The first frame
+still builds the mesh. Playback and events continue while hidden. Changing
+`SpineSkeleton`, revealing the rig or switching render modes refreshes the pose.
+Only a single uninterrupted track on an unconstrained skeleton is eligible.
+Leave the cache off if gameplay reads bone positions while the rig is hidden.
+
+`SpinePoseCache::with_offscreen_culling()` also checks the previous frame's mesh
+visibility. A returning rig may display the cached pose for one frame. The plugin
+refreshes offscreen geometry every 60 frames so motion within the animation can
+bring a rig back into view.
+
 To change something on the frame it should take effect, order your system `.before(SpineSet::Tick)`.
 
 ### Events
